@@ -15,9 +15,11 @@ final class App {
     static boolean changed;  // settings changed, so the lists must be built again
     static List<Item> queue = new ArrayList<>(); // what the player steps through
     static int index;
-    static Item series;
+    static Item title; // what the details screen shows
+    static Item series; // the series being played, or null
 
     static final ExecutorService work = Executors.newFixedThreadPool(3);
+    static final ExecutorService art = Executors.newFixedThreadPool(2); // details that are only fetched for their picture
     static final Handler ui = new Handler(Looper.getMainLooper());
 
     interface Job<T> { T run() throws Exception; }
@@ -177,9 +179,25 @@ final class App {
 
     private static SharedPreferences resume(Context c, Profile p) { return c.getSharedPreferences("resume." + p.id, Context.MODE_PRIVATE); }
     static long position(Context c, Item i) { return resume(c, who).getLong(i.full(), 0); }
-    static void savePosition(Context c, Item i, long ms) {
+    /** How far something was watched, 0 to 1. The length is saved beside the position. */
+    static float progress(Context c, Item i) {
+        SharedPreferences r = resume(c, who);
+        String key = i.kind.equals(Item.SERIES) ? r.getString(i.full() + LAST, "") : i.full(); // for a series, its current episode
+        long at = r.getLong(key, 0), len = r.getLong(key + LENGTH, 0);
+        return at <= 0 ? 0 : len <= 0 ? 0.05f : Math.min(1, (float) at / len);
+    }
+    private static final String LENGTH = "#length", LAST = "#last";
+    static void savePosition(Context c, Item i, long ms, long length) {
         SharedPreferences.Editor e = resume(c, who).edit();
-        if (ms > 0) e.putLong(i.full(), ms).apply(); else e.remove(i.full()).apply();
+        if (ms > 0) e.putLong(i.full(), ms).putLong(i.full() + LENGTH, Math.max(0, length)); else e.remove(i.full()).remove(i.full() + LENGTH);
+        e.apply();
+    }
+    /** The episode to go on with. */
+    static void saveEpisode(Context c, Item series, Item episode) { resume(c, who).edit().putString(series.full() + LAST, episode.full()).apply(); }
+    static Item episode(Context c, Item series, List<Item> all) {
+        String k = resume(c, who).getString(series.full() + LAST, "");
+        for (Item e : all) if (e.full().equals(k)) return e;
+        return null;
     }
     static String clock(long ms) {
         long s = ms / 1000;

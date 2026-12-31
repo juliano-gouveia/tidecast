@@ -28,8 +28,10 @@ export const saveSource = (s) => store.set('profiles', put(sources(), s));
 
 // ---- profiles ----
 const DEFAULTS = { salt: '', hash: '', current: '', start: 'live', sources: [], askOpen: true, askSettings: false, auto: false, merge: false, recent: true, movies: true, series: true, next: true, sort: false };
-export const people = () => store.get('people', []).map((p) => ({ ...DEFAULTS, ...p }));
-export const newProfile = (name) => ({ ...DEFAULTS, sources: [], id: crypto.randomUUID(), name });
+export const people = () => store.get('people', []).map((p) => ({ ...DEFAULTS, ...p,
+  // Before version 2 there was no Home, and Live was what everyone started with.
+  open: p.open ?? (['movies', 'series', 'favs'].includes(p.start) ? p.start : 'home') }));
+export const newProfile = (name) => ({ ...DEFAULTS, open: 'home', sources: [], id: crypto.randomUUID(), name });
 export const saveProfile = (p) => store.set('people', put(people(), p));
 
 /** Version 1.2 had no profiles: move its playlists, favourites and positions into a first one. */
@@ -53,7 +55,7 @@ export async function removeSource(p, id) {
   saveProfile(p);
   const keep = (k) => !k.startsWith(id + '|');
   for (const k of ['favs.', 'hidden.', 'recent.']) store.set(k + p.id, store.get(k + p.id, []).filter(keep));
-  store.set('resume.' + p.id, Object.fromEntries(Object.entries(store.get('resume.' + p.id, {})).filter(([k]) => keep(k))));
+  for (const k of ['resume.', 'length.', 'last.']) store.set(k + p.id, Object.fromEntries(Object.entries(store.get(k + p.id, {})).filter(([x]) => keep(x))));
   if (people().some((x) => x.sources.includes(id))) return;
   store.set('profiles', sources().filter((s) => s.id !== id));
   await files('readwrite', (s) => s.delete(id)).catch(() => {});
@@ -61,7 +63,7 @@ export async function removeSource(p, id) {
 export async function deleteProfile(p) {
   for (const id of [...p.sources]) await removeSource(p, id);
   store.set('people', people().filter((x) => x.id !== p.id));
-  for (const k of ['favs.', 'hidden.', 'recent.', 'resume.', 'pin.', 'pins.', 'order.']) store.drop(k + p.id);
+  for (const k of ['favs.', 'hidden.', 'recent.', 'resume.', 'length.', 'last.', 'pin.', 'pins.', 'order.']) store.drop(k + p.id);
 }
 
 // ---- codes ----
@@ -154,6 +156,14 @@ export class Library {
   sources(item) { return this.of(item).sources(item); }
   guide(item) { return this.of(item).guide(item); }
   async details(item) {
+    const known = (this.known ??= new Map());
+    if (known.has(item.key)) return known.get(item.key);
+    const d = await this.moreAbout(item);
+    known.set(item.key, d);
+    if (known.size > 100) known.delete(known.keys().next().value);
+    return d;
+  }
+  async moreAbout(item) {
     const d = await this.of(item).details(item);
     return { ...d, episodes: d.episodes?.map((e) => ({ ...e, source: item.source, key: `${item.source}|${e.key}` })) };
   }

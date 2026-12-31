@@ -45,7 +45,15 @@ final class Pin {
 
     private static void pad(Activity a, String title, Entry entry) {
         Wheel w = new Wheel(a, title);
-        AlertDialog d = new AlertDialog.Builder(a).setView(w).create();
+        // A bare full screen window: Fire TV reshapes the usual dialogs, which cut the wheel off. The panel is drawn below.
+        Dialog d = new Dialog(a, Ui.theme.style);
+        d.setContentView(w, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        Window window = d.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        }
         w.full = code -> {
             if (!d.isShowing()) return;
             String again = entry.enter(code);
@@ -53,7 +61,6 @@ final class Pin {
         };
         d.setOnKeyListener((x, key, e) -> w.press(key, e));
         d.show();
-        if (d.getWindow() != null) d.getWindow().setLayout(Ui.dp(a, 340), WindowManager.LayoutParams.WRAP_CONTENT);
     }
 
     /** Works like the PIN screens on Fire TV: the ring and OK enter digits, Menu switches to 5-9, Rewind deletes, Fast-forward shows. */
@@ -63,6 +70,7 @@ final class Pin {
         private final float u; // one dp
         private String title, code = "";
         private boolean high, show;
+        private android.graphics.drawable.Drawable back, pane; // only in the glass theme
         private int lit = -1;
         private final Runnable unlit = () -> { lit = -1; invalidate(); };
         Got full;
@@ -70,10 +78,14 @@ final class Pin {
         Wheel(Activity a, String title) {
             super(a);
             u = getResources().getDisplayMetrics().density;
+            if (Ui.glass()) { back = new Ui.Pane(a, 0xA0, false); pane = Ui.sheen(a, false); }
             reset(title);
         }
         void reset(String t) { title = t; code = ""; high = false; setContentDescription(t); announceForAccessibility(t); invalidate(); }
-        @Override protected void onMeasure(int w, int h) { setMeasuredDimension(MeasureSpec.getSize(w), (int) (350 * u)); }
+        /** The panel stands in the middle of the screen. */
+        private static final int WIDE = 340, TALL = 350;
+        private float left() { return (getWidth() - WIDE * u) / 2; }
+        private float top() { return (getHeight() - TALL * u) / 2; }
 
         /** Digits by place: 0 is the middle, then clockwise from the top. */
         private int digit(int place) { return high ? (place == 0 ? 9 : place + 4) : place; }
@@ -102,7 +114,7 @@ final class Pin {
 
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (e.getAction() != MotionEvent.ACTION_UP) return true;
-            float x = e.getX() - getWidth() / 2f, y = e.getY() - 205 * u;
+            float x = e.getX() - getWidth() / 2f, y = e.getY() - top() - 205 * u;
             double r = Math.hypot(x, y);
             if (r < 36 * u) place(0);
             else if (r < 85 * u) place(Math.abs(x) > Math.abs(y) ? (x > 0 ? 2 : 4) : (y > 0 ? 3 : 1));
@@ -133,8 +145,12 @@ final class Pin {
             text(c, s, x + 26 * u, y, 14, Ui.DIM, Paint.Align.LEFT);
         }
         @Override protected void onDraw(Canvas c) {
-            float w = getWidth(), mid = w / 2, side = 24 * u, slot = (w - 2 * side) / 4, cy = 205 * u;
-            c.drawColor(Ui.PANEL);
+            float w = WIDE * u, mid = w / 2, side = 24 * u, slot = (w - 2 * side) / 4, cy = 205 * u;
+            if (back != null) { back.setBounds(0, 0, getWidth(), getHeight()); back.draw(c); } else c.drawColor(Ui.BG);
+            c.save();
+            c.translate(left(), top());
+            paint.setStyle(Paint.Style.FILL); paint.setColor(Ui.PANEL);
+            if (back == null) c.drawRect(0, 0, w, TALL * u, paint); else { pane.setBounds(0, 0, (int) w, (int) (TALL * u)); pane.draw(c); }
             text(c, title, side, 26 * u, 16, Ui.TEXT, Paint.Align.LEFT);
             for (int i = 0; i < 4; i++) {
                 float x = side + slot * i;
@@ -145,14 +161,15 @@ final class Pin {
                 else { paint.setStyle(Paint.Style.FILL); paint.setColor(Ui.TEXT); c.drawCircle(x + slot / 2, 58 * u, 5 * u, paint); }
             }
             hint(c, 1, show ? "Hide PIN" : "Show PIN", side, 97 * u);
-            paint.setStyle(Paint.Style.FILL); paint.setColor(Ui.RAISE); c.drawCircle(mid, cy, 82 * u, paint);
+            paint.setStyle(Paint.Style.FILL); paint.setColor(back == null ? Ui.RAISE : 0x2EFFFFFF); c.drawCircle(mid, cy, 82 * u, paint);
             if (lit > 0) { paint.setColor(Ui.ACCENT); c.drawArc(mid - 82 * u, cy - 82 * u, mid + 82 * u, cy + 82 * u, lit * 90 - 225, 90, true, paint); }
-            paint.setColor(lit == 0 ? Ui.ACCENT : Ui.PANEL); c.drawCircle(mid, cy, 38 * u, paint);
+            paint.setColor(lit == 0 ? Ui.ACCENT : back == null ? Ui.PANEL : 0x66000000); c.drawCircle(mid, cy, 38 * u, paint);
             float r = 60 * u;
             float[][] at = {{0, 0}, {0, -r}, {r, 0}, {0, r}, {-r, 0}};
             for (int i = 0; i < 5; i++) text(c, "" + digit(i), mid + at[i][0], cy + at[i][1], 22, Ui.TEXT, Paint.Align.CENTER);
             hint(c, -1, "Delete", side, 322 * u);
             hint(c, 0, high ? "0–4" : "5–9", w - side - 62 * u, 322 * u);
+            c.restore();
         }
     }
 }

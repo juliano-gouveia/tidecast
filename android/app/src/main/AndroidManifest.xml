@@ -17,7 +17,7 @@
         <activity android:name=".SourceActivity" android:screenOrientation="landscape" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:screenOrientation="landscape" />
         <activity android:name=".UpdateActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <activity android:name=".SeriesActivity" android:screenOrientation="landscape" />
+        <activity android:name=".DetailsActivity" android:screenOrientation="landscape" />
         <activity android:name=".PlayerActivity" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout" />
     </application>
 </manifest>

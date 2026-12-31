@@ -41,6 +41,17 @@ function lineup(rows) {
   return { items, guide: '' };
 }
 
+/** What is known about one movie or series, for people. Any part can be missing. */
+function about(info, item, timed) {
+  const i = info && typeof info === 'object' ? info : {}, text = (...keys) => String(keys.map((k) => i[k]).find((x) => x && typeof x !== 'object') || '').trim();
+  const year = text('releasedate', 'releaseDate', 'release_date', 'year').match(/^(19|20)\d\d/)?.[0], rating = Number(text('rating'));
+  const [h, m] = text('duration').split(':').map(Number), minutes = Math.round(Number(i.duration_secs) / 60) || (h * 60 + m) || 0;
+  return {
+    plot: text('plot', 'description') || item.plot || '', cast: text('cast', 'actors'), backdrop: [].concat(i.backdrop_path || [])[0] || '',
+    facts: [year && !item.name.includes(year) && year, rating > 0 && rating <= 10 && '★ ' + rating.toFixed(1), timed && minutes > 0 && (minutes < 60 ? minutes + ' min' : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`), text('genre')].filter(Boolean),
+  };
+}
+
 export class Xtream {
   constructor(p) { this.p = p; this.cache = {}; }
   async api(action, extra = {}) {
@@ -83,14 +94,14 @@ export class Xtream {
   }
   async details(item) {
     if (item.kind === 'movies') {
-      const { info = {} } = await this.api('get_vod_info', { vod_id: item.id });
-      return { plot: info.plot || info.description || '', facts: [info.releasedate?.slice?.(0, 4), info.duration, info.genre].filter(Boolean) };
+      const { info } = await this.api('get_vod_info', { vod_id: item.id });
+      return about(info, item, true);
     }
     const d = await this.api('get_series_info', { series_id: item.id });
     const episodes = list(d.episodes).flatMap((s) => list(s)).map((e) => ({
       key: `episode:${e.id}`, id: e.id, kind: 'episode', season: Number(e.season) || 1, number: Number(e.episode_num) || 0,
-      name: e.title || `Episode ${e.episode_num}`, show: item.name, logo: item.logo, ext: e.container_extension || 'mp4' }));
-    return { plot: d.info?.plot || item.plot, facts: [d.info?.genre].filter(Boolean), episodes };
+      name: e.title || `Episode ${e.episode_num}`, show: item.name, logo: e.info?.movie_image || '', plot: e.info?.plot || '', ext: e.container_extension || 'mp4' }));
+    return { ...about(d.info, item), episodes };
   }
   async guide(item) {
     const d = await this.api('get_short_epg', { stream_id: item.id, limit: 12 });

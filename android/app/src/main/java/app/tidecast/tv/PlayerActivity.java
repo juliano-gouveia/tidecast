@@ -1,10 +1,8 @@
 package app.tidecast.tv;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.text.format.DateFormat;
 import android.view.*;
@@ -15,11 +13,8 @@ import androidx.media3.common.*;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.*;
 import androidx.media3.exoplayer.*;
-import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.*;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
-import androidx.media3.extractor.DefaultExtractorsFactory;
-import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.ui.PlayerView;
 import java.util.*;
 
@@ -30,6 +25,8 @@ public final class PlayerActivity extends Activity {
     private PlayerView view;
     private LinearLayout banner;
     private TextView name, now, next, status;
+    private ImageView logo;
+    private View bar, track;
     private Item item;
     private List<String> sources;
     private int source, retries, tune, seen;
@@ -42,19 +39,11 @@ public final class PlayerActivity extends Activity {
     private final Runnable retry = this::load;
     private final Runnable tick = this::tick;
 
-    static void start(Context c, Item i) {
-        long at = i.live() ? 0 : App.position(c, i);
-        Intent in = new Intent(c, PlayerActivity.class);
-        if (at < 10000) { c.startActivity(in); return; }
-        AlertDialog d1 = new AlertDialog.Builder(c).setTitle(i.name)
-                .setPositiveButton("Resume at " + App.clock(at), (d, w) -> c.startActivity(in.putExtra("at", at)))
-                .setNegativeButton("Start over", (d, w) -> c.startActivity(in)).show();
-        Button resume = d1.getButton(AlertDialog.BUTTON_POSITIVE);
-        resume.setFocusableInTouchMode(true); // so the first OK press already counts
-        resume.requestFocus();
-    }
+    /** Plays App.queue from App.index, starting at a time in milliseconds. */
+    static void start(Context c, long at) { c.startActivity(new Intent(c, PlayerActivity.class).putExtra("at", at)); }
 
     @Override protected void onCreate(Bundle b) {
+        Ui.dress(this);
         super.onCreate(b);
         if (App.library == null || App.index >= App.queue.size()) { finish(); return; }
         item = App.queue.get(App.index);
@@ -70,27 +59,57 @@ public final class PlayerActivity extends Activity {
         status = Ui.text(this, "", 20, Ui.TEXT);
         status.setGravity(Gravity.CENTER);
         page.addView(status, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
-        banner = Ui.box(this, LinearLayout.VERTICAL);
-        banner.setBackgroundColor(0xE610201F);
-        int p = Ui.dp(this, 40);
-        banner.setPadding(p, Ui.dp(this, 18), p, Ui.dp(this, 26));
-        banner.addView(name = Ui.title(this, "", 26));
-        banner.addView(now = Ui.text(this, "", 18, Ui.TEXT));
-        banner.addView(next = Ui.text(this, "", 16, Ui.DIM));
-        page.addView(banner, new FrameLayout.LayoutParams(Ui.FILL, Ui.WRAP, live ? Gravity.BOTTOM : Gravity.TOP));
+        View time = view.findViewById(androidx.media3.ui.R.id.exo_progress);
+        if (time instanceof androidx.media3.ui.DefaultTimeBar) {
+            ((androidx.media3.ui.DefaultTimeBar) time).setPlayedColor(Ui.ACCENT);
+            ((androidx.media3.ui.DefaultTimeBar) time).setScrubberColor(Ui.TEXT);
+        }
+        if (!live) controls(time);
+        banner = Ui.box(this, LinearLayout.HORIZONTAL);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        if (live) banner.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF2000000, 0xB3000000, 0}));
+        int p = Ui.dp(this, 56);
+        banner.setPadding(p, Ui.dp(this, 70), p, Ui.dp(this, live ? 32 : 112));
+        logo = new ImageView(this);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams lpr = Ui.lp(Ui.dp(this, 120), Ui.dp(this, 80), 0);
+        lpr.rightMargin = Ui.dp(this, 28);
+        banner.addView(logo, lpr);
+        LinearLayout words = Ui.box(this, LinearLayout.VERTICAL);
+        words.addView(name = Ui.display(this, "", 34));
+        name.setTextColor(0xFFFFFFFF); Ui.oneLine(name);
+        words.addView(now = Ui.text(this, "", 17, 0xFFFFFFFF));
+        FrameLayout line = new FrameLayout(this);
+        line.addView(track = new View(this), new FrameLayout.LayoutParams(Ui.dp(this, 360), Ui.FILL));
+        track.setBackground(new android.graphics.drawable.ColorDrawable(0x55FFFFFF));
+        line.addView(bar = new View(this), new FrameLayout.LayoutParams(0, Ui.FILL));
+        bar.setBackground(new android.graphics.drawable.ColorDrawable(Ui.ACCENT));
+        LinearLayout.LayoutParams tp = Ui.lp(Ui.WRAP, Ui.dp(this, 3), 0);
+        tp.topMargin = tp.bottomMargin = Ui.dp(this, 7);
+        words.addView(line, tp);
+        words.addView(next = Ui.text(this, "", 15, 0xFFCCCCCC));
+        banner.addView(words, Ui.lp(0, Ui.WRAP, 1));
+        page.addView(banner, new FrameLayout.LayoutParams(Ui.FILL, Ui.WRAP, Gravity.BOTTOM));
         setContentView(page);
+    }
+
+    /** The player's own buttons, set out like the rest: the name and the time low on the left, over a fade. */
+    private void controls(View time) {
+        View shade = view.findViewById(androidx.media3.ui.R.id.exo_controls_background), foot = view.findViewById(androidx.media3.ui.R.id.exo_bottom_bar);
+        if (shade != null) shade.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0x59000000, 0x26000000}));
+        int side = Ui.dp(this, 56);
+        if (foot != null) { foot.setBackground(null); foot.setPadding(side - Ui.dp(this, 10), 0, side - Ui.dp(this, 10), 0); }
+        if (time != null && time.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) { ViewGroup.MarginLayoutParams m = (ViewGroup.MarginLayoutParams) time.getLayoutParams(); m.leftMargin = m.rightMargin = side - Ui.dp(this, 8); time.setLayoutParams(m); }
+        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> { if (banner != null) banner.setVisibility(v); });
     }
 
     @Override protected void onStart() {
         super.onStart();
         if (item == null) return;
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
-        // Live starts on little video; after a stall it waits for more, so weak connections settle.
-        DefaultLoadControl load = live
-                ? new DefaultLoadControl.Builder().setBufferDurationsMs(15000, 50000, 1500, 3000).build()
-                : new DefaultLoadControl.Builder().setBufferDurationsMs(30000, 60000, 2500, 5000).build();
-        player = new ExoPlayer.Builder(this, renderers).setLoadControl(load).build();
-        player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
+        Streams.Live on = Streams.take(live ? item : null);
+        player = on != null ? on.player : Streams.player(this, live);
+        player.setVolume(1);
+        player.setAudioAttributes(Streams.sound(), true);
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
@@ -107,7 +126,13 @@ public final class PlayerActivity extends Activity {
             }
             @Override public void onPlayerError(@NonNull PlaybackException e) { failed(e); }
         });
-        play(item);
+        if (on == null) play(item);
+        else { // it is already running
+            sources = App.library.sources(item);
+            source = on.source; retries = 0; seen = 0; tune++;
+            played = true;
+            showBanner();
+        }
         App.ui.postDelayed(tick, 500);
     }
     @Override protected void onStop() {
@@ -135,16 +160,7 @@ public final class PlayerActivity extends Activity {
         played = false; missing = ""; spare.clear();
         player.setPlaybackSpeed(1f);
         String url = sources.get(source);
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(Provider.UA)
-                .setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(12000).setReadTimeoutMs(12000);
-        MediaItem m = MediaItem.fromUri(Uri.parse(url));
-        MediaSource s;
-        if (hls(url)) s = new HlsMediaSource.Factory(http).setLoadErrorHandlingPolicy(patience).setAllowChunklessPreparation(true).createMediaSource(m);
-        else {
-            DefaultExtractorsFactory ex = new DefaultExtractorsFactory()
-                    .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
-            s = new ProgressiveMediaSource.Factory(http, ex).setLoadErrorHandlingPolicy(patience).createMediaSource(m);
-        }
+        MediaSource s = Streams.open(url, patience);
         if (startAt > 0 && !live) player.setMediaSource(s, startAt); else player.setMediaSource(s);
         player.prepare();
         player.setPlayWhenReady(true);
@@ -163,7 +179,6 @@ public final class PlayerActivity extends Activity {
             }
         return 0;
     }
-    private static boolean hls(String url) { return url.split("[?#]")[0].toLowerCase(Locale.ROOT).endsWith(".m3u8"); }
 
     private void failed(PlaybackException e) {
         if (!live) {
@@ -187,7 +202,8 @@ public final class PlayerActivity extends Activity {
     }
     private void ended() {
         if (live) { if (retries++ < 5) App.ui.postDelayed(retry, 1000); else status.setText("The channel stopped. OK tries again."); return; }
-        App.savePosition(this, item, 0);
+        App.savePosition(this, item, 0, 0);
+        keep(true);
         startAt = 0;
         if (App.who.next && App.index + 1 < App.queue.size()) play(App.queue.get(++App.index)); else finish();
     }
@@ -200,7 +216,7 @@ public final class PlayerActivity extends Activity {
         if (player.isPlaying() && ++seen == 20) App.watched(this, item.kind.equals(Item.EPISODE) && App.series != null ? App.series : item);
         if (!live) { if (player.isPlaying() && player.getCurrentPosition() / 500 % 20 == 0) remember(); return; }
         if (!player.isPlaying()) { spare.clear(); return; }
-        if (hls(sources.get(source)) || !App.who.catchUp) return; // ExoPlayer manages the delay of HLS itself
+        if (Streams.hls(sources.get(source)) || !App.who.catchUp) return; // ExoPlayer manages the delay of HLS itself
         spare.add(player.getTotalBufferedDuration());
         if (spare.size() > 8) spare.poll();
         if (spare.size() < 8) return;
@@ -213,17 +229,28 @@ public final class PlayerActivity extends Activity {
         if (live || player == null || !played) return;
         long at = player.getCurrentPosition(), len = player.getDuration();
         startAt = at;
-        App.savePosition(this, item, at < 10000 || (len > 0 && at > len * 0.95) ? 0 : at);
+        boolean over = len > 0 && at > len * 0.95;
+        App.savePosition(this, item, at < 10000 || over ? 0 : at, len);
+        keep(over);
+    }
+    /** A series goes on with this episode, or with the one after it. */
+    private void keep(boolean over) {
+        if (App.series == null || !item.kind.equals(Item.EPISODE)) return;
+        int at = App.queue.indexOf(item);
+        App.saveEpisode(this, App.series, over && at >= 0 && at + 1 < App.queue.size() ? App.queue.get(at + 1) : item);
     }
 
     private void showBanner() {
-        name.setText(item.kind.equals(Item.EPISODE) ? item.show + ", season " + item.season + ": " + item.name : item.name);
+        name.setText(item.kind.equals(Item.EPISODE) ? item.show + ", season " + item.season + ": " + item.name : Names.title(item));
         now.setText(""); next.setText("");
-        now.setVisibility(live ? View.VISIBLE : View.GONE); next.setVisibility(live ? View.VISIBLE : View.GONE);
+        for (View v : new View[]{now, next, logo}) v.setVisibility(live ? View.VISIBLE : View.GONE);
+        track.setVisibility(View.INVISIBLE); bar.setVisibility(View.INVISIBLE);
+        if (live && Art.usable(item.logo)) com.bumptech.glide.Glide.with(this).load(Art.sized(item.logo, "w342")).into(logo);
+        else { com.bumptech.glide.Glide.with(this).clear(logo); logo.setVisibility(View.GONE); }
         banner.setVisibility(View.VISIBLE);
         App.ui.removeCallbacks(hide);
+        if (!live) { view.showController(); return; } // both come and go together
         App.ui.postDelayed(hide, 6000);
-        if (!live) return;
         int id = tune;
         Item i = item;
         Library p = App.library;
@@ -232,7 +259,12 @@ public final class PlayerActivity extends Activity {
             if (error != null || shows.isEmpty()) { now.setText("No programme guide for this channel."); return; }
             java.text.DateFormat f = DateFormat.getTimeFormat(this);
             int k = 0;
-            if (shows.get(0).start <= System.currentTimeMillis()) { Provider.Show s = shows.get(k++); now.setText(s.title + "   until " + f.format(new Date(s.stop))); }
+            if (shows.get(0).start <= System.currentTimeMillis()) { Provider.Show s = shows.get(k++); 
+                now.setText(s.title + "   until " + f.format(new Date(s.stop)));
+                track.setVisibility(View.VISIBLE); bar.setVisibility(View.VISIBLE);
+                bar.getLayoutParams().width = Math.round(Ui.dp(this, 360) * Math.min(1f, (float) (System.currentTimeMillis() - s.start) / Math.max(1, s.stop - s.start)));
+                bar.requestLayout();
+            }
             if (k < shows.size()) next.setText("Next: " + shows.get(k).title + "   " + f.format(new Date(shows.get(k).start)));
         });
     }
@@ -259,7 +291,7 @@ public final class PlayerActivity extends Activity {
                     // Resuming reconnects, which returns to live.
                     if (player.getPlayWhenReady() && k != KeyEvent.KEYCODE_MEDIA_PLAY) { player.stop(); player.setPlayWhenReady(false); status.setText("Paused"); }
                     else if (!player.getPlayWhenReady()) play(item);
-                } else Toast.makeText(this, App.toggleFavourite(this, item) ? "Added to Favourites" : "Removed from Favourites", Toast.LENGTH_SHORT).show();
+                } else Toast.makeText(this, App.toggleFavourite(this, item) ? "Added to My List" : "Removed from My List", Toast.LENGTH_SHORT).show();
                 return true;
             }
         } else if (!live && view != null && k != KeyEvent.KEYCODE_BACK && view.dispatchKeyEvent(e)) return true;

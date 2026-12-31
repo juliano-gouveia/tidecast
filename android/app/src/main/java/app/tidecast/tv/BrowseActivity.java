@@ -3,112 +3,74 @@ package app.tidecast.tv;
 import android.app.*;
 import android.content.Intent;
 import android.os.Bundle;
-import android.text.*;
 import android.view.*;
-import android.view.inputmethod.EditorInfo;
 import android.widget.*;
-import androidx.annotation.NonNull;
-import androidx.recyclerview.widget.*;
-import com.bumptech.glide.Glide;
 import java.text.Normalizer;
 import java.util.*;
 
-public final class BrowseActivity extends Activity {
-    static final String FAVS = "favs", RECENT = "recent";
-    private String tab = Item.LIVE, group = "";
-    private List<Item> items = new ArrayList<>(), shown = new ArrayList<>();
-    private final List<String> allGroups = new ArrayList<>(), groups = new ArrayList<>(); // all, and those shown
-    private final Set<String> pins = new HashSet<>();
-    private final Map<String, String> origins = new HashMap<>(); // names of the sources a category comes from
-    private final Map<String, Integer> counts = new HashMap<>();
-    private Set<String> favs = new HashSet<>();
-    private final Map<String, TextView> tabs = new LinkedHashMap<>();
-    private RecyclerView groupList, itemList;
-    private GridLayoutManager grid;
-    private EditText search, groupSearch;
-    private TextView note, from, organise;
-    private boolean moving;
-    private String held; // the category being moved
-    private final Runnable groupsSoon = this::showGroups;
-    private boolean refreshing, loading;
+/** The main screen: a picture that fills it, rows at its foot, and the menu at the left. */
+public final class BrowseActivity extends Activity implements Rows.Host {
+    static final String SEARCH = "search", HOME = "home", FAVS = "favs";
+    private static final String CONTINUE = "continue";
+    private String tab = HOME;
+    private String group, kind; // the category that fills the screen, or null while the rows show
+    Stage stage;
+    SideMenu menu;
+    private Rows rows;
+    private Grid grid;
+    private TextView where, note;
+    private EditText search;
+    private Ui.Theme dressed; // the theme this screen was drawn in
+    private boolean refreshing, untouched = true;
     private Library preloaded;
     private long notBefore;
-    private final Runnable clock = this::clock;
     private int loadId;
-    private final Runnable filterSoon = this::filter;
+    private final Runnable clock = this::clock, searchSoon = this::search;
 
     @Override protected void onCreate(Bundle b) {
+        Ui.dress(this);
+        dressed = Ui.theme;
         super.onCreate(b);
         if (App.library == null) { finish(); return; }
-        LinearLayout page = Ui.box(this, LinearLayout.VERTICAL);
-        int side = Ui.dp(this, 32);
-        page.setPadding(side, Ui.dp(this, 18), side, 0);
-
-        LinearLayout top = Ui.box(this, LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        tab(top, Item.LIVE, "Live"); tab(top, Item.MOVIES, "Movies"); tab(top, Item.SERIES, "Series"); tab(top, FAVS, "Favourites"); tab(top, RECENT, "Recent");
-        search = Ui.search(this, "Search", filterSoon);
-        LinearLayout.LayoutParams sp = Ui.lp(0, Ui.WRAP, 1);
-        sp.leftMargin = sp.rightMargin = Ui.dp(this, 16);
-        top.addView(from = Ui.button(this, "", v -> sources()));
-        from.setMaxWidth(Ui.dp(this, 150)); Ui.oneLine(from);
-        TextView who = Ui.button(this, App.who.name, v -> { startActivity(new Intent(this, LoginActivity.class).putExtra(LoginActivity.SWITCH, true)); finish(); });
-        who.setMaxWidth(Ui.dp(this, 120)); Ui.oneLine(who);
-        top.addView(who);
-        top.addView(Ui.button(this, "Settings", v -> SettingsActivity.open(this)));
-        top.addView(search, sp); // last, because the TV keyboard opens as soon as it is highlighted
-        page.addView(top);
-
-        LinearLayout body = Ui.box(this, LinearLayout.HORIZONTAL);
-        groupList = new RecyclerView(this);
-        groupList.setLayoutManager(new LinearLayoutManager(this));
-        groupList.setAdapter(new Groups());
-        LinearLayout side1 = Ui.box(this, LinearLayout.VERTICAL), tools = Ui.box(this, LinearLayout.HORIZONTAL);
-        tools.setGravity(Gravity.CENTER_VERTICAL);
-        groupSearch = Ui.search(this, "Find category", groupsSoon);
-        organise = Ui.button(this, "Reorganise", v -> organise(!moving));
-        organise.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
-        groupSearch.setTextSize(15); organise.setTextSize(15);
-        LinearLayout.LayoutParams gp = Ui.lp(0, Ui.WRAP, 1);
-        gp.rightMargin = Ui.dp(this, 4);
-        tools.addView(groupSearch, gp); tools.addView(organise);
-        LinearLayout.LayoutParams tp = Ui.lp(Ui.FILL, Ui.WRAP, 0);
-        tp.bottomMargin = Ui.dp(this, 6);
-        side1.addView(tools, tp);
-        side1.addView(groupList, Ui.lp(Ui.FILL, 0, 1));
-        body.addView(side1, Ui.lp(Ui.dp(this, 256), Ui.FILL, 0));
-        FrameLayout right = new FrameLayout(this);
-        itemList = new RecyclerView(this);
-        itemList.setLayoutManager(grid = new GridLayoutManager(this, 1));
-        itemList.setItemAnimator(null); groupList.setItemAnimator(null);
-        itemList.setAdapter(new Items());
-        right.addView(itemList);
-        note = Ui.text(this, "", 17, Ui.DIM);
+        FrameLayout page = new FrameLayout(this);
+        page.addView(stage = new Stage(this), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        page.addView(rows = new Rows(this, this), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        FrameLayout.LayoutParams gp = new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL);
+        gp.topMargin = Ui.dp(this, 142);
+        page.addView(grid = new Grid(this), gp);
+        search = Ui.search(this, "Channels, movies and series", searchSoon, () -> { if (!rows.rows().isEmpty()) { rows.home(); rows.requestFocus(); } });
+        search.setTextSize(30);
+        search.setTypeface(android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.NORMAL));
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(Ui.dp(this, 848), Ui.WRAP);
+        sp.topMargin = Ui.dp(this, 64); sp.leftMargin = Ui.dp(this, 56);
+        page.addView(search, sp);
+        note = Ui.text(this, "", 19, Ui.DIM);
         note.setGravity(Gravity.CENTER);
-        right.addView(note, new FrameLayout.LayoutParams(Ui.FILL, Ui.dp(this, 200)));
-        LinearLayout.LayoutParams rp = Ui.lp(0, Ui.FILL, 1);
-        rp.leftMargin = Ui.dp(this, 16);
-        body.addView(right, rp);
-        LinearLayout.LayoutParams bp = Ui.lp(Ui.FILL, 0, 1);
-        bp.topMargin = Ui.dp(this, 12);
-        page.addView(body, bp);
-        for (RecyclerView r : new RecyclerView[]{groupList, itemList}) { r.setClipToPadding(false); r.setPadding(0, 0, 0, Ui.dp(this, 24)); }
+        note.setLineSpacing(0, 1.25f);
+        page.addView(note, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        where = Ui.strong(this, "", 15);
+        where.setShadowLayer(8, 0, 1, 0x99000000);
+        Ui.icon(where, R.drawable.back);
+        where.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams wp = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP);
+        wp.leftMargin = Ui.dp(this, 36); wp.topMargin = Ui.dp(this, 28);
+        page.addView(where, wp);
+        page.addView(menu = new SideMenu(this), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
         setContentView(page);
         show(App.who.start);
     }
 
-    /** Draws what depends on settings, then opens a section. */
+    String tab() { return tab; }
+    String group() { return group == null ? "" : group; }
+
+    /** Opens a section after the lists changed. */
     private void show(String name) {
         Profile p = App.who;
-        tabs.get(Item.MOVIES).setVisibility(p.movies ? View.VISIBLE : View.GONE);
-        tabs.get(Item.SERIES).setVisibility(p.series ? View.VISIBLE : View.GONE);
-        tabs.get(RECENT).setVisibility(p.recent ? View.VISIBLE : View.GONE);
-        from.setText(App.library.title());
         if (App.library.problem != null) { Toast.makeText(this, App.library.problem, Toast.LENGTH_LONG).show(); App.library.problem = null; }
-        if (!tabs.containsKey(name) || tabs.get(name).getVisibility() != View.VISIBLE) name = Item.LIVE;
-        tabs.get(name).requestFocus();
+        if (name.equals(Item.MOVIES) && !p.movies || name.equals(Item.SERIES) && !p.series) name = HOME;
         open(name);
     }
+    void profiles() { startActivity(new Intent(this, LoginActivity.class).putExtra(LoginActivity.SWITCH, true)); finish(); }
 
     /** Builds the lists again after sources or settings changed. */
     private void reload() {
@@ -120,164 +82,253 @@ public final class BrowseActivity extends Activity {
             return;
         }
         int id = ++loadId;
-        loading = true; items = new ArrayList<>(); group = "";
-        rebuild();
+        rows.forget(); stage.show(null);
+        group = null;
+        lay();
         note.setText("Loading…");
+        menu.close();
         Library old = App.library;
         App.run(() -> Library.open(getApplicationContext(), p, old.providers()), (lib, error) -> {
             if (id != loadId || isDestroyed()) return;
-            if (error != null) { Toast.makeText(this, error, Toast.LENGTH_LONG).show(); if (!p.sources.contains(old.providers().get(0).source.id)) { loading = false; note.setText(error + "\nChoose another source at the top."); return; } }
-            else App.library = lib;
+            if (error != null) {
+                Toast.makeText(this, error, Toast.LENGTH_LONG).show();
+                if (!p.sources.contains(old.providers().get(0).source.id)) { note.setText(error + "\nChoose another source in the menu."); openMenu(); return; }
+            } else App.library = lib;
             show(tab);
         });
     }
 
-    private void sources() {
+    void sources() {
         Profile p = App.who;
         List<String> names = new ArrayList<>();
         List<Runnable> acts = new ArrayList<>();
         boolean several = p.sources.size() > 1;
         if (several) for (Source s : App.sources(this)) if (p.sources.contains(s.id)) {
             names.add((!p.merge && App.library.providers().get(0).source.id.equals(s.id) ? "✓  " : "") + s.name);
-            acts.add(() -> { p.merge = false; p.current = s.id; App.save(this, p); reload(); });
+            acts.add(() -> { p.merge = false; p.current = s.id; App.save(this, p); untouched = true; reload(); });
         }
-        if (several) { names.add((p.merge ? "✓  " : "") + "All sources, merged"); acts.add(() -> { p.merge = true; App.save(this, p); reload(); }); }
+        if (several) { names.add((p.merge ? "✓  " : "") + "All sources, merged"); acts.add(() -> { p.merge = true; App.save(this, p); untouched = true; reload(); }); }
         names.add("Refresh lists now"); acts.add(() -> refresh(true));
         names.add("Add a source"); acts.add(() -> SettingsActivity.guard(this, () -> startActivity(new Intent(this, SourceActivity.class))));
-        new AlertDialog.Builder(this).setTitle("Sources").setItems(names.toArray(new String[0]), (d, n) -> acts.get(n).run()).show();
+        new Sheet(this).setTitle("Sources").setItems(names.toArray(new String[0]), (d, n) -> acts.get(n).run()).open();
     }
 
-    // ---- categories: pin, hide, search, reorganise ----
-    private boolean ordered() { return tab.equals(Item.LIVE) || tab.equals(Item.MOVIES) || tab.equals(Item.SERIES); }
+    // ---- sections ----
+    void open(String name) {
+        tab = name;
+        group = null;
+        untouched = true;
+        menu.close();
+        rows.forget();
+        stage.show(null);
+        App.ui.removeCallbacks(searchSoon);
+        lay();
+        if (name.equals(SEARCH)) { search.setText(""); App.ui.removeCallbacks(searchSoon); note.setText("Results show up here as you type."); search.requestFocus(); search.performClick(); warm(); return; }
+        note.setText("Loading…");
+        build();
+    }
+    private static String label(String tab) { return tab.equals(SEARCH) ? "Search" : tab.equals(HOME) ? "Home" : tab.equals(FAVS) ? "My List" : tab.equals(Item.LIVE) ? "Live TV" : tab.equals(Item.MOVIES) ? "Movies" : "Series"; }
 
-    private void groupMenu(View at, String g) {
-        if (g.isEmpty() || !ordered() || moving) return;
-        boolean pinned = pins.contains(g);
-        PopupMenu m = new PopupMenu(this, at);
-        m.getMenu().add(0, 1, 0, pinned ? "Unpin" : "Pin to top");
-        m.getMenu().add(0, 2, 1, "Hide");
-        m.setOnMenuItemClickListener(i -> { if (i.getItemId() == 1) pin(g, !pinned); else hideGroup(g); return true; });
-        m.show();
-    }
-    private void pin(String g, boolean on) {
-        List<String> saved = App.order(this, "pins.", tab);
-        saved.remove(g);
-        if (on) saved.add(0, g);
-        App.saveOrder(this, "pins.", tab, saved);
-        sortGroups();
-        showGroups();
-        focusGroup(groups.indexOf(g));
-    }
-    private void hideGroup(String g) {
-        String kind = tab;
-        SettingsActivity.guard(this, () -> new AlertDialog.Builder(this).setMessage("Hide \"" + g + "\" for " + App.who.name + "? You can show it again in Settings, under the source's name.")
-                .setPositiveButton("Hide", (d, w) -> {
-                    Set<String> all = App.hidden(this, App.who);
-                    for (Provider p : App.library.providers()) all.add(p.source.id + "|" + kind + "|" + g);
-                    App.hide(this, App.who, all);
-                    reload();
-                }).setNegativeButton("Keep", null).show());
-    }
-
-    /** Puts every category in this profile's order. */
-    private void sortGroups() {
-        pins.clear();
-        if (!ordered()) return;
-        for (String g : App.order(this, "pins.", tab)) if (counts.containsKey(g) && !g.isEmpty()) pins.add(g);
-        Map<String, Integer> at = new HashMap<>();
-        for (String g : pins) at.put(g, at.size() - 1_000_000);
-        for (String g : App.order(this, "order.", tab)) if (!at.containsKey(g)) at.put(g, at.size());
-        at.put("", Integer.MIN_VALUE);
-        Collections.sort(allGroups, (a, b) -> Integer.compare(at.containsKey(a) ? at.get(a) : Integer.MAX_VALUE, at.containsKey(b) ? at.get(b) : Integer.MAX_VALUE));
-    }
-    /** Shows the categories that match the search, by their own name or their source's. */
-    private void showGroups() {
-        String[] words = plain(groupSearch.getText().toString()).trim().split("\\s+");
-        groups.clear();
-        for (String g : allGroups) {
-            String n = plain(g + " " + (origins.containsKey(g) ? origins.get(g) : ""));
-            boolean ok = true;
-            for (String w : words) ok &= n.contains(w);
-            if (ok || g.isEmpty()) groups.add(g);
-        }
-        groupList.getAdapter().notifyDataSetChanged();
+    /** Shows the parts that are used now. */
+    private void lay() {
+        boolean find = tab.equals(SEARCH), wall = group != null;
+        grid.setVisibility(wall ? View.VISIBLE : View.GONE);
+        rows.setVisibility(wall ? View.GONE : View.VISIBLE);
+        stage.setVisibility(find && !wall ? View.GONE : View.VISIBLE);
+        stage.grid(wall);
+        search.setVisibility(find && !wall ? View.VISIBLE : View.GONE);
+        where.setText(wall ? label(kind) + "   ·   " + (group.isEmpty() ? "Everything" : Names.tidy(group)) : label(tab));
+        note.setText("");
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) rows.getLayoutParams();
+        p.topMargin = Ui.dp(this, find ? 142 : Stage.LINE);
+        rows.setLayoutParams(p);
     }
 
-    private void organise(boolean on) {
-        if (on && (!ordered() || loading)) return;
-        moving = on; held = null;
-        groupSearch.setText("");
-        App.ui.removeCallbacks(groupsSoon);
-        organise.setText(on ? "Done" : "Reorganise");
-        showGroups();
-        if (on) {
-            Toast.makeText(this, "Press OK on a category, move it with Up and Down, then press OK again.", Toast.LENGTH_LONG).show();
-            focusGroup(Math.min(1, groups.size() - 1));
-        } else organise.requestFocus();
+    /** Fills the screen with one category. */
+    void browse(String kind, String group) {
+        this.kind = kind; this.group = group;
+        List<Item> all = App.library.peek(kind);
+        lay();
+        grid.show(kind, all == null ? new ArrayList<>() : in(all, group));
+        if (grid.isEmpty()) note.setText("There is nothing in this category.");
+        menu.close();
+        grid.requestFocus();
     }
-    /** Moves the held category one place. Pinned ones stay together at the top. */
-    private void move(int by) {
-        int at = groups.indexOf(held), to = at + by;
-        if (at < 1 || to < 1 || to >= groups.size() || pins.contains(held) != pins.contains(groups.get(to))) return;
-        Collections.swap(groups, at, to);
-        groupList.getAdapter().notifyItemMoved(at, to);
-        groupList.scrollToPosition(to);
-        allGroups.clear(); allGroups.addAll(groups);
-        saveGroups();
+    private static List<Item> in(List<Item> all, String group) {
+        List<Item> out = new ArrayList<>();
+        for (Item i : all) if ((group.isEmpty() || group.equals(i.group)) && !(i.live() && Names.heading(i.name))) out.add(i);
+        return out;
     }
-    /** Categories this source does not have keep their place for the sources that do. */
-    private void saveGroups() {
-        List<String> top = new ArrayList<>(), rest = new ArrayList<>();
-        for (String g : allGroups) if (!g.isEmpty()) (pins.contains(g) ? top : rest).add(g);
-        for (String g : App.order(this, "pins.", tab)) if (!counts.containsKey(g)) top.add(g);
-        for (String g : App.order(this, "order.", tab)) if (!counts.containsKey(g)) rest.add(g);
-        App.saveOrder(this, "pins.", tab, top);
-        App.saveOrder(this, "order.", tab, rest);
+    private void leaveGrid() {
+        group = null;
+        lay();
+        stage.show(null);
+        rows.requestFocus();
+        again();
+        rows.tell();
     }
 
-    private void tab(LinearLayout top, String key, String label) {
-        TextView t = Ui.button(this, label, v -> open(key));
-        tabs.put(key, t);
-        top.addView(t);
+    private static List<String> kinds(Profile p) {
+        List<String> k = new ArrayList<>();
+        k.add(Item.LIVE);
+        if (p.movies) k.add(Item.MOVIES);
+        if (p.series) k.add(Item.SERIES);
+        return k;
     }
 
-    private void open(String name) {
-        if (moving) organise(false);
-        tab = name; group = "";
-        groupSearch.setText("");
-        organise.setVisibility(ordered() ? View.VISIBLE : View.INVISIBLE);
-        for (Map.Entry<String, TextView> e : tabs.entrySet()) e.getValue().setSelected(e.getKey().equals(name));
-        favs = App.favourites(this);
-        search.setText("");
+    /** Fills the rows of this section. Each list shows up as soon as it is there. */
+    private void build() {
         int id = ++loadId;
         Library p = App.library;
-        boolean saved = name.equals(FAVS) || name.equals(RECENT);
-        List<Item> ready = saved ? null : p.peek(name);
-        loading = ready == null;
-        items = loading ? new ArrayList<>() : ready;
-        rebuild();
-        if (!loading) return;
-        note.setText(name.equals(Item.MOVIES) ? "Loading movies…" : name.equals(Item.SERIES) ? "Loading series…" : "Loading…");
-        Collection<String> wanted = name.equals(RECENT) ? App.recent(this, App.who) : favs;
-        App.run(() -> saved ? p.find(wanted, name.equals(RECENT)) : p.load(name), (list, error) -> {
+        String at = tab;
+        List<String> need = at.equals(Item.LIVE) || at.equals(Item.MOVIES) || at.equals(Item.SERIES) ? Collections.singletonList(at) : kinds(App.who);
+        App.run(() -> {
+            Map<String, List<Item>> have = new HashMap<>();
+            String problem = null;
+            for (String k : need) { List<Item> l = p.peek(k); if (l != null) have.put(k, l); }
+            for (String k : need) {
+                if (id != loadId) return null;
+                if (!have.isEmpty()) post(id, make(at, p, have), true, null);
+                if (have.containsKey(k)) continue;
+                try { have.put(k, p.load(k)); } catch (Provider.Problem e) { problem = e.getMessage(); }
+            }
+            post(id, make(at, p, have), false, have.isEmpty() ? problem : null);
+            return null;
+        }, (x, error) -> {
+            if (isDestroyed() || id != loadId) return;
+            if (error != null) { note.setText(error + "\nPress the section again to retry."); return; }
+            warm();
+        });
+    }
+    private void post(int id, List<Rows.Row> list, boolean more, String problem) {
+        Set<String> favs = App.favourites(this);
+        App.ui.post(() -> {
             if (id != loadId || isDestroyed()) return;
-            loading = false;
-            if (error != null) { note.setText(error + "\nPress the tab again to retry."); return; }
-            items = list;
-            rebuild();
-            preload(p);
+            if (list.isEmpty()) {
+                if (more) return;
+                rows.forget(); stage.show(null);
+                note.setText(problem != null ? problem + "\nChoose the section again to retry." : tab.equals(FAVS) ? "Nothing here yet.\nHold OK on a channel, movie or series to keep it here." : "There is nothing in this section.");
+                openMenu();
+                return;
+            }
+            if (group == null) note.setText("");
+            rows.set(list, favs);
+            if (tab.equals(SEARCH) || group != null) return;
+            if (untouched || !rows.hasFocus() && !menu.isOpen()) rows.home(); // rows that arrive later can go above the ones on screen
+            if (!menu.isOpen()) rows.requestFocus();
         });
     }
 
-    /** Fetches movies and series before they are asked for. */
-    private void preload(Library p) {
+    /** Works out the rows of a section. Runs in the background. */
+    private List<Rows.Row> make(String at, Library p, Map<String, List<Item>> have) {
+        List<Rows.Row> out = new ArrayList<>();
+        Map<String, Item> mine = new HashMap<>();
+        Set<String> favs = App.favourites(this);
+        List<String> seen = p.who.recent ? App.recent(this, p.who) : new ArrayList<>();
+        Set<String> wanted = new HashSet<>(favs);
+        wanted.addAll(seen);
+        for (List<Item> l : have.values()) for (Item i : l) if (wanted.contains(i.full())) mine.put(i.full(), i);
+        List<Item> go = new ArrayList<>(), channels = new ArrayList<>(), liked = new ArrayList<>(), likedLive = new ArrayList<>(), watched = new ArrayList<>();
+        for (String k : seen) {
+            Item i = mine.get(k);
+            if (i == null) continue;
+            if (i.live()) channels.add(i);
+            else { watched.add(i); if (App.progress(this, i) > 0 || i.kind.equals(Item.SERIES)) go.add(i); }
+        }
+        for (String kind : kinds(p.who)) if (have.containsKey(kind)) for (Item i : have.get(kind)) if (favs.contains(i.full())) (i.live() ? likedLive : liked).add(i);
+        if (at.equals(FAVS)) {
+            add(out, Rows.Row.of("favs.live", "Channels", likedLive));
+            List<Item> films = new ArrayList<>(), shows = new ArrayList<>();
+            for (Item i : liked) (i.kind.equals(Item.SERIES) ? shows : films).add(i);
+            add(out, Rows.Row.of("favs.movies", "Movies", films));
+            add(out, Rows.Row.of("favs.series", "Series", shows));
+            add(out, Rows.Row.of("recent.live", "Recent channels", channels));
+            add(out, Rows.Row.of("recent.watched", "Recently watched", watched));
+            return out;
+        }
+        boolean home = at.equals(HOME);
+        add(out, Rows.Row.of(CONTINUE, "Continue watching", go).wide());
+        if (home || at.equals(Item.LIVE)) {
+            add(out, Rows.Row.of("recent.live", "Recent channels", channels));
+            add(out, Rows.Row.of("favs.live", "Favourite channels", likedLive));
+        }
+        add(out, Rows.Row.of("favs", "My List", liked));
+        for (String kind : home ? Arrays.asList(Item.MOVIES, Item.SERIES, Item.LIVE) : Collections.singletonList(at)) {
+            if (!have.containsKey(kind)) continue;
+            Map<String, List<Item>> all = groups(have.get(kind));
+            int n = 0;
+            for (String g : order(kind, all)) {
+                if (home && ++n > 4) break;
+                String title =  Names.tidy(g);
+                Rows.Row row = Rows.Row.of(kind + "/" + g, title, all.get(g)).to(kind, g);
+                add(out, home && n == 1 ? row.wide() : row);
+            }
+        }
+        return out;
+    }
+    private static void add(List<Rows.Row> out, Rows.Row r) { if (!r.items.isEmpty()) out.add(r); }
+    private static Map<String, List<Item>> groups(List<Item> all) {
+        Map<String, List<Item>> m = new LinkedHashMap<>();
+        for (Item i : all) { if (i.live() && Names.heading(i.name)) continue; List<Item> l = m.get(i.group); if (l == null) m.put(i.group, l = new ArrayList<>()); l.add(i); }
+        return m;
+    }
+    private List<String> order(String kind, Map<String, List<Item>> all) {
+        List<String> names = new ArrayList<>(all.keySet());
+        Categories.sort(this, kind, names, new HashSet<>());
+        return names;
+    }
+
+    /** Fetches the other lists before they are asked for. */
+    private void warm() {
+        Library p = App.library;
         if (preloaded == p) return;
         preloaded = p;
-        Profile who = p.who;
         App.run(() -> {
-            for (String k : new String[]{Item.LIVE, Item.MOVIES, Item.SERIES}) if (!(k.equals(Item.MOVIES) && !who.movies) && !(k.equals(Item.SERIES) && !who.series)) try { p.load(k); } catch (Provider.Problem ignored) { } // its tab will retry
+            for (String k : kinds(p.who)) try { p.load(k); } catch (Provider.Problem ignored) { } // its section will retry
             return true;
         }, (ok, error) -> { if (!isDestroyed() && p == App.library && p.freshAt() == 0) refresh(false); });
+    }
+
+    // ---- search ----
+    static String plain(String s) {
+        boolean simple = true;
+        for (int i = 0; i < s.length() && simple; i++) simple = s.charAt(i) < 128;
+        return simple ? s.toLowerCase(Locale.ROOT) : Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+    }
+    private void search() {
+        if (!tab.equals(SEARCH)) return;
+        String q = plain(search.getText().toString()).trim();
+        int id = ++loadId;
+        if (q.isEmpty()) { rows.forget(); note.setText("Results show up here as you type."); return; }
+        if (rows.rows().isEmpty()) note.setText("Searching…");
+        Library p = App.library;
+        String[] words = q.split("\\s+");
+        App.run(() -> {
+            List<Rows.Row> out = new ArrayList<>();
+            String problem = null;
+            for (String k : kinds(p.who)) {
+                List<Item> hits = new ArrayList<>();
+                List<Item> all;
+                try { all = p.load(k); } catch (Provider.Problem e) { problem = e.getMessage(); continue; }
+                for (Item i : all) {
+                    if (id != loadId) return null;
+                    String n = plain(i.name);
+                    boolean ok = true;
+                    for (String w : words) if (!n.contains(w)) { ok = false; break; }
+                    if (ok) hits.add(i);
+                }
+                // Names that start with what was typed come first.
+                Collections.sort(hits, (x, y) -> Boolean.compare(!plain(x.name).startsWith(q), !plain(y.name).startsWith(q)));
+                add(out, Rows.Row.of("find." + k, (k.equals(Item.LIVE) ? "Channels" : k.equals(Item.MOVIES) ? "Movies" : "Series") + "  (" + hits.size() + ")", hits));
+            }
+            if (out.isEmpty() && problem != null) throw new Provider.Problem(problem);
+            return out;
+        }, (list, error) -> {
+            if (id != loadId || isDestroyed() || list == null && error == null) return;
+            if (error != null || list.isEmpty()) { rows.forget(); note.setText(error != null ? error : "Nothing matches."); return; }
+            note.setText("");
+            rows.set(list, App.favourites(this));
+        });
     }
 
     // ---- refreshing ----
@@ -288,16 +339,13 @@ public final class BrowseActivity extends Activity {
         if (every > 0 && now - App.library.freshAt() > every && now > notBefore) refresh(false);
     }
     private void refresh(boolean manual) {
-        if (refreshing || moving) return;
+        if (refreshing || menu.moving()) return;
         refreshing = true;
-        from.setText("Refreshing…");
+        if (manual) Toast.makeText(this, "Refreshing…", Toast.LENGTH_SHORT).show();
         Library p = App.library;
-        String at = tab;
-        boolean saved = at.equals(FAVS) || at.equals(RECENT);
-        App.run(() -> { p.refresh(); return saved ? null : p.load(at); }, (list, error) -> {
+        App.run(() -> { p.refresh(); return true; }, (ok, error) -> {
             refreshing = false;
             if (isDestroyed() || App.library == null) return;
-            from.setText(App.library.title());
             if (p != App.library) return;
             if (error != null) {
                 notBefore = System.currentTimeMillis() + 15 * 60_000; // keep the old lists, try again later
@@ -305,264 +353,107 @@ public final class BrowseActivity extends Activity {
                 return;
             }
             if (manual) Toast.makeText(this, "Lists are up to date.", Toast.LENGTH_SHORT).show();
-            if (!at.equals(tab) || moving) return;
-            if (saved) { if (manual) open(at); } else swap(list);
+            again();
         });
     }
-    /** Shows the new list while keeping the category, the search and the highlighted item. */
-    private void swap(List<Item> list) {
-        View on = itemList.getFocusedChild();
-        int was = on == null ? -1 : itemList.getChildAdapterPosition(on);
-        String key = was >= 0 && was < shown.size() ? shown.get(was).full() : null;
-        boolean inGroups = groupList.hasFocus();
-        String keep = group;
-        items = list;
-        rebuild();
-        if (groups.contains(keep)) { group = keep; groupList.getAdapter().notifyDataSetChanged(); filter(); } else { group = ""; filter(); }
-        if (inGroups) focusGroups();
-        if (key == null) return;
-        int now = Math.min(was, shown.size() - 1);
-        for (int i = 0; i < shown.size(); i++) if (shown.get(i).full().equals(key)) { now = i; break; }
-        if (now < 0) { focusGroups(); return; }
-        int to = now;
-        grid.scrollToPositionWithOffset(to, itemList.getHeight() / 3);
-        itemList.post(() -> { RecyclerView.ViewHolder h = itemList.findViewHolderForAdapterPosition(to); if (h != null) h.itemView.requestFocus(); });
-    }
-    @Override protected void onPause() { super.onPause(); App.ui.removeCallbacks(clock); Updater.paused(this); }
-
-    private void rebuild() {
-        allGroups.clear(); counts.clear(); origins.clear();
-        allGroups.add("");
-        boolean merged = App.library.merged();
-        for (Item i : items) {
-            Integer n = counts.get(i.group);
-            if (n == null) allGroups.add(i.group);
-            if (merged) {
-                String s = App.library.sourceName(i), had = origins.get(i.group);
-                if (had == null) origins.put(i.group, s); else if (!had.contains(s)) origins.put(i.group, had + " " + s);
-            }
-            counts.put(i.group, n == null ? 1 : n + 1);
-        }
-        counts.put("", items.size());
-        sortGroups();
-        showGroups();
-        groupList.scrollToPosition(0);
-        filter();
+    /** Draws the open section from the newest lists, keeping the highlight. */
+    void again() {
+        if (group != null) { List<Item> l = App.library.peek(kind); if (l != null) grid.update(in(l, group)); }
+        if (!tab.equals(SEARCH)) build();
     }
 
-    private static String plain(String s) { return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT); }
-
-    private void filter() {
-        String[] words = plain(search.getText().toString()).trim().split("\\s+");
-        boolean all = words.length == 1 && words[0].isEmpty();
-        List<Item> out = new ArrayList<>();
-        for (Item i : items) {
-            if (!group.isEmpty() && !group.equals(i.group)) continue;
-            boolean ok = true;
-            if (!all) { String n = plain(i.name); for (String w : words) ok &= n.contains(w); }
-            if (ok) out.add(i);
-        }
-        shown = out;
-        grid.setSpanCount(tab.equals(Item.LIVE) ? 1 : 5);
-        itemList.getAdapter().notifyDataSetChanged();
-        itemList.scrollToPosition(0);
-        if (loading) return; // keep saying so, rather than claiming there is nothing
-        note.setText(!out.isEmpty() ? "" : !all ? "Nothing matches." : tab.equals(FAVS) ? "Nothing here yet.\nHold OK or press Menu on something to keep it here."
-                : tab.equals(RECENT) ? "Nothing here yet.\nWhat you watch shows up here." : "There is nothing in this section.");
+    // ---- what the rows and the grid ask for ----
+    @Override public void highlight(Rows.Row r, Item i) { if (group == null && !tab.equals(SEARCH)) stage.show(i); }
+    @Override public void open(Rows.Row r, Item i) {
+        if (i.live()) { channel(r.all, i); return; }
+        if (r.key.equals(CONTINUE) && i.kind.equals(Item.MOVIES)) { stage.quiet(); App.series = null; App.queue = Collections.singletonList(i); App.index = 0; PlayerActivity.start(this, App.position(this, i)); return; }
+        details(i);
+    }
+    @Override public void hold(Rows.Row r, Item i) { star(i); rows.star(i, App.favourites(this)); }
+    @Override public void all(String kind, String group) { browse(kind, group); }
+    void choose(List<Item> shown, int at) { Item i = shown.get(at); if (i.live()) channel(shown, i); else details(i); }
+    private void details(Item i) { App.title = i; startActivity(new Intent(this, DetailsActivity.class)); }
+    private void channel(List<Item> all, Item i) {
+        App.series = null;
+        App.queue = new ArrayList<>();
+        for (Item x : all) { if (x == i) App.index = App.queue.size(); if (x.live()) App.queue.add(x); }
+        stage.hand(i);
+        PlayerActivity.start(this, 0);
+    }
+    void star(Item i) { Toast.makeText(this, App.toggleFavourite(this, i) ? "Added to My List" : "Removed from My List", Toast.LENGTH_SHORT).show(); }
+    void hideGroup(String kind, String g) {
+        SettingsActivity.guard(this, () -> new Sheet(this).setMessage("Hide \"" + g + "\" for " + App.who.name + "? You can show it again in Settings, under the source's name.")
+                .setPositiveButton("Hide", (d, w) -> {
+                    Set<String> all = App.hidden(this, App.who);
+                    for (Provider p : App.library.providers()) all.add(p.source.id + "|" + kind + "|" + g);
+                    App.hide(this, App.who, all);
+                    reload();
+                }).setNegativeButton("Keep", null).open());
     }
 
-    private void choose(int position) {
-        Item i = shown.get(position);
-        if (i.kind.equals(Item.SERIES)) { App.series = i; startActivity(new Intent(this, SeriesActivity.class)); return; }
-        if (i.live()) {
-            App.queue = new ArrayList<>();
-            for (Item x : shown) { if (x == i) App.index = App.queue.size(); if (x.live()) App.queue.add(x); }
-        } else { App.queue = Collections.singletonList(i); App.index = 0; }
-        PlayerActivity.start(this, i);
-    }
-
-    private void star(int position) {
-        Item i = shown.get(position);
-        boolean on = App.toggleFavourite(this, i);
-        favs = App.favourites(this);
-        itemList.getAdapter().notifyItemChanged(position, "star");
-        Toast.makeText(this, on ? "Added to Favourites" : "Removed from Favourites", Toast.LENGTH_SHORT).show();
-    }
-
-    /** After zapping in the player, come back to the channel that was on. */
+    // ---- coming and going ----
     @Override protected void onResume() {
         super.onResume();
         if (App.library == null || App.who == null) { finish(); return; }
+        if (dressed != Ui.theme) { recreate(); return; }
         App.ui.removeCallbacks(clock);
         clock();
         Updater.resumed(this);
         if (App.changed) { reload(); return; }
-        if (tab.equals(RECENT) && !loading) { open(RECENT); return; }
-        if (!tab.equals(Item.LIVE) || App.queue.isEmpty() || App.index >= App.queue.size() || !itemList.hasFocus()) return;
-        int at = -1;
-        String key = App.queue.get(App.index).full();
-        for (int i = 0; i < shown.size() && at < 0; i++) if (shown.get(i).full().equals(key)) at = i;
-        if (at < 0) return;
-        int to = at;
-        grid.scrollToPositionWithOffset(at, itemList.getHeight() / 3);
-        itemList.post(() -> { RecyclerView.ViewHolder h = itemList.findViewHolderForAdapterPosition(to); if (h != null) h.itemView.requestFocus(); });
+        stage.reset();
+        if (group != null && kind.equals(Item.LIVE) && App.index < App.queue.size() && App.queue.get(App.index).live()) grid.select(App.queue.get(App.index).full());
+        if (rows.getChildCount() > 0) again(); // what was watched or kept meanwhile
+        if (menu.isOpen()) menu.sections(); else stage.wake();
     }
+    @Override protected void onPause() { super.onPause(); App.ui.removeCallbacks(clock); Updater.paused(this); if (stage != null) stage.quiet(); }
+    @Override protected void onStop() { super.onStop(); if (isFinishing()) Streams.take(null); }
+    @Override protected void onDestroy() { super.onDestroy(); if (stage != null) stage.stop(); }
 
-    @Override public boolean onKeyDown(int code, KeyEvent e) {
-        if (code == KeyEvent.KEYCODE_MENU && itemList.getFocusedChild() != null) {
-            int p = itemList.getChildAdapterPosition(itemList.getFocusedChild());
-            if (p >= 0) { star(p); return true; }
-        }
-        return super.onKeyDown(code, e);
+    // ---- remote ----
+    void openMenu() {
+        if (menu.isOpen()) return;
+        android.graphics.Bitmap frost = stage.frost();
+        menu.open(frost);
+        if (frost == null) clear(0); // over a running channel only the picture stays, text would show through the glass
     }
-    private void focusGroups() { focusGroup(Math.max(0, groups.indexOf(group))); }
-    private void focusGroup(int at) {
-        groupList.scrollToPosition(at);
-        groupList.post(() -> { RecyclerView.ViewHolder h = groupList.findViewHolderForAdapterPosition(at); if (h != null) h.itemView.requestFocus(); });
+    private void clear(float to) { for (View v : new View[]{rows, grid, where, stage.words}) v.animate().alpha(to).setDuration(200).start(); }
+    /** Called by the menu whenever it closes. */
+    void menuClosed() { clear(1); }
+    void closeMenu() {
+        if (tab.equals(SEARCH) && group == null && rows.rows().isEmpty()) { menu.close(); search.requestFocus(); return; }
+        if (group == null && rows.rows().isEmpty() || group != null && grid.isEmpty()) return; // nothing to go to
+        menu.close();
+        if (group != null) grid.requestFocus(); else rows.requestFocus();
+        stage.wake();
     }
-
-    /** While reorganising, the remote moves the held category instead of the highlight. */
-    private boolean organiseKey(KeyEvent e) {
-        int k = e.getKeyCode();
-        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
-        if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
-            if (!down || e.getRepeatCount() > 0) return true;
-            int at = groupList.getChildAdapterPosition(groupList.getFocusedChild());
-            if (at < 1) return true;
-            held = held == null ? groups.get(at) : null;
-            groupList.getAdapter().notifyItemChanged(at, "held");
-            return true;
-        }
-        if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
-        if (held == null || (k != KeyEvent.KEYCODE_DPAD_UP && k != KeyEvent.KEYCODE_DPAD_DOWN)) return false;
-        if (down) move(k == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
-        return true;
-    }
-
-    /** Android moves focus to whatever is nearest, which can jump between areas. Keep it predictable. */
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (menu == null) return super.dispatchKeyEvent(e);
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getKeyCode() != KeyEvent.KEYCODE_BACK) untouched = false;
+        if (menu.isOpen()) return menu.key(e) || super.dispatchKeyEvent(e);
+        if (grid.hasFocus() && grid.key(e)) return true;
+        if (e.getAction() != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(e);
+        int k = e.getKeyCode();
+        boolean up = k == KeyEvent.KEYCODE_DPAD_UP, down = k == KeyEvent.KEYCODE_DPAD_DOWN, left = k == KeyEvent.KEYCODE_DPAD_LEFT, fresh = e.getRepeatCount() == 0;
         View at = getCurrentFocus();
-        if (moving && groupList.hasFocus() && organiseKey(e)) return true;
-        if (e.getAction() == KeyEvent.ACTION_DOWN && at != null && itemList != null) {
-            boolean inItems = itemList.hasFocus(), inGroups = groupList.hasFocus();
-            if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT && inItems) {
-                View next = at.focusSearch(View.FOCUS_RIGHT);
-                if (next == null || itemList.findContainingItemView(next) == null) return true;
-            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT && inItems) {
-                View next = at.focusSearch(View.FOCUS_LEFT);
-                if (next == null || itemList.findContainingItemView(next) == null) { focusGroups(); return true; }
-            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT && at == groupSearch && groupSearch.getSelectionEnd() == groupSearch.length() && organise.getVisibility() == View.VISIBLE) {
-                organise.requestFocus();
-                return true;
-            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT && at == organise) {
-                groupSearch.requestFocus();
-                return true;
-            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT && inGroups) {
-                if (itemList.getChildCount() > 0) itemList.getChildAt(0).requestFocus();
-                return true;
-            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP && inGroups && groupList.getChildAdapterPosition(groupList.getFocusedChild()) == 0) {
-                groupSearch.requestFocus();
-                return true;
-            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP && (at == groupSearch || at == organise)) {
-                tabs.get(tab).requestFocus();
-                return true;
-            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN && !inItems && !inGroups) {
-                focusGroups();
-                return true;
-            }
-        }
+        if (search.hasFocus()) {
+            if (up || left && search.getSelectionStart() <= 0) { openMenu(); return true; }
+            if (down) { if (!rows.rows().isEmpty()) rows.requestFocus(); return true; }
+        } else if (rows.hasFocus()) {
+            if (up && rows.getSelectedPosition() <= 0) { if (fresh) { if (tab.equals(SEARCH)) search.requestFocus(); else openMenu(); } return true; }
+            if (left && rows.atStart()) { if (fresh) openMenu(); return true; }
+            if (k == KeyEvent.KEYCODE_MENU && fresh && at instanceof Card && at.getTag() instanceof Item) { hold(null, (Item) at.getTag()); return true; }
+        } else if (up || down || left) { openMenu(); return true; }
         return super.dispatchKeyEvent(e);
     }
     @Override public void onBackPressed() {
-        // Back walks outward: list, then categories, then tabs, then leave.
-        if (moving) organise(false);
-        else if (itemList.hasFocus() && groupList.getChildCount() > 0) {
-            focusGroups();
-        } else if (groupList.hasFocus() || search.hasFocus() || groupSearch.hasFocus() || organise.hasFocus()) tabs.get(tab).requestFocus();
-        else moveTaskToBack(true);
-    }
-
-    static final class Holder extends RecyclerView.ViewHolder {
-        TextView name, extra; ImageView logo;
-        Holder(View v) { super(v); }
-    }
-
-    private final class Groups extends RecyclerView.Adapter<Holder> {
-        @Override public int getItemCount() { return groups.size(); }
-        @NonNull @Override public Holder onCreateViewHolder(@NonNull ViewGroup p, int t) {
-            TextView v = Ui.button(BrowseActivity.this, "", null);
-            v.setLayoutParams(new RecyclerView.LayoutParams(Ui.FILL, Ui.WRAP));
-            v.setMaxLines(2); v.setEllipsize(TextUtils.TruncateAt.END);
-            Holder h = new Holder(v);
-            h.name = v;
-            v.setOnLongClickListener(x -> { int at = h.getBindingAdapterPosition(); if (at >= 0) groupMenu(v, groups.get(at)); return true; });
-            v.setOnClickListener(x -> {
-                int at = h.getBindingAdapterPosition();
-                if (at < 0 || moving) return;
-                group = groups.get(at);
-                for (int i = 0; i < groupList.getChildCount(); i++) groupList.getChildAt(i).setSelected(groupList.getChildAt(i) == v);
-                filter();
-            });
-            return h;
+        // Back walks outward: categories, menu; then Home, then out. In a grid it returns to the rows first.
+        if (menu.isOpen()) {
+            if (menu.back()) return;
+            if (!tab.equals(HOME)) { open(HOME); return; }
+            moveTaskToBack(true);
+            return;
         }
-        @Override public void onBindViewHolder(@NonNull Holder h, int i) {
-            String g = groups.get(i);
-            h.name.setText((g.isEmpty() ? "Everything" : (g.equals(held) ? "↕  " : pins.contains(g) ? "📌 " : "") + g) + (loading ? "" : "  " + counts.get(g)));
-            h.itemView.setSelected(g.equals(group));
-        }
-    }
-
-    private final class Items extends RecyclerView.Adapter<Holder> {
-        @Override public int getItemCount() { return shown.size(); }
-        @Override public int getItemViewType(int i) { return tab.equals(Item.LIVE) ? 0 : 1; }
-        @NonNull @Override public Holder onCreateViewHolder(@NonNull ViewGroup p, int type) {
-            BrowseActivity c = BrowseActivity.this;
-            boolean row = type == 0;
-            LinearLayout v = Ui.box(c, row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-            v.setFocusable(true); v.setClickable(true);
-            v.setBackground(Ui.focusable(c, row ? Ui.PANEL : android.graphics.Color.TRANSPARENT));
-            int s = Ui.dp(c, 6);
-            v.setPadding(s, s, s, s);
-            RecyclerView.LayoutParams lp = new GridLayoutManager.LayoutParams(Ui.FILL, Ui.dp(c, row ? 52 : 214));
-            lp.setMargins(s / 2, s / 2, s / 2, s / 2);
-            v.setLayoutParams(lp);
-            Holder h = new Holder(v);
-            h.logo = new ImageView(c);
-            h.logo.setBackground(Ui.round(row ? Ui.BG : Ui.RAISE, Ui.dp(c, 4)));
-            h.name = Ui.text(c, "", row ? 17 : 14, Ui.TEXT);
-            h.name.setTextColor(Ui.textColors(Ui.TEXT));
-            h.name.setDuplicateParentStateEnabled(true);
-            h.extra = Ui.text(c, "★", 17, 0xFFFFD166);
-            if (row) {
-                v.setGravity(Gravity.CENTER_VERTICAL);
-                v.addView(h.logo, Ui.lp(Ui.dp(c, 58), Ui.FILL, 0));
-                Ui.oneLine(h.name);
-                h.name.setPadding(Ui.dp(c, 12), 0, 0, 0);
-                v.addView(h.name, Ui.lp(0, Ui.WRAP, 1));
-                h.extra.setTextColor(Ui.textColors(0xFFFFD166)); h.extra.setDuplicateParentStateEnabled(true);
-                v.addView(h.extra);
-            } else {
-                v.addView(h.logo, Ui.lp(Ui.FILL, 0, 1));
-                h.name.setMaxLines(2); h.name.setMinLines(2); h.name.setEllipsize(TextUtils.TruncateAt.END);
-                h.name.setPadding(0, Ui.dp(c, 4), 0, 0);
-                v.addView(h.name);
-            }
-            v.setOnClickListener(x -> { int at = h.getBindingAdapterPosition(); if (at >= 0) choose(at); });
-            v.setOnLongClickListener(x -> { int at = h.getBindingAdapterPosition(); if (at >= 0) star(at); return true; });
-            return h;
-        }
-        @Override public void onBindViewHolder(@NonNull Holder h, int i, @NonNull List<Object> why) {
-            Item it = shown.get(i);
-            boolean fav = favs.contains(it.full()), row = getItemViewType(i) == 0;
-            h.extra.setVisibility(fav ? View.VISIBLE : View.INVISIBLE);
-            h.name.setText(!row && fav ? "★ " + it.name : row && App.library != null && App.library.merged() ? it.name + "   ·  " + App.library.sourceName(it) : it.name);
-            if (why.isEmpty()) onBindViewHolder(h, i);
-        }
-        @Override public void onBindViewHolder(@NonNull Holder h, int i) {
-            Item it = shown.get(i);
-            h.logo.setScaleType(it.live() ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
-            if (it.logo.startsWith("http")) Glide.with(BrowseActivity.this).load(it.logo).into(h.logo);
-            else { Glide.with(BrowseActivity.this).clear(h.logo); h.logo.setImageDrawable(null); }
-        }
+        if (group != null) { leaveGrid(); return; }
+        openMenu();
     }
 }

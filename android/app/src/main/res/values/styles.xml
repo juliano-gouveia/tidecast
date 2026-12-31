@@ -1,12 +1,74 @@
 <resources>
+    <!-- The same colours as THEMES in Ui.java, for windows, dialogs, menus and the first moment a screen shows. -->
     <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:colorControlHighlight">#59FFFFFF</item>
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorBackground">@color/bg</item>
+        <item name="android:colorBackgroundFloating">#141414</item>
         <item name="android:colorAccent">@color/accent</item>
-        <item name="android:textColorPrimary">@color/text</item>
-        <item name="android:windowFullscreen">true</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
     </style>
-    <color name="bg">#10201F</color>
+    <style name="Sheet">
+        <item name="android:windowEnterAnimation">@anim/sheet_in</item>
+        <item name="android:windowExitAnimation">@anim/sheet_out</item>
+    </style>
+    <style name="App.Black">
+        <item name="android:windowBackground">@color/black</item>
+        <item name="android:colorBackground">@color/black</item>
+        <item name="android:colorBackgroundFloating">#141414</item>
+        <item name="android:colorAccent">#ff8a5c</item>
+        <item name="android:textColorPrimary">#ffffff</item>
+    </style>
+    <style name="App.Glass">
+        <item name="android:windowBackground">@color/glass</item>
+        <item name="android:colorBackground">@color/glass</item>
+        <item name="android:colorBackgroundFloating">#2a3545</item>
+        <item name="android:colorAccent">#a9dbff</item>
+        <item name="android:textColorPrimary">#ffffff</item>
+    </style>
+    <style name="App.Tide">
+        <item name="android:windowBackground">@color/tide</item>
+        <item name="android:colorBackground">@color/tide</item>
+        <item name="android:colorBackgroundFloating">#172b29</item>
+        <item name="android:colorAccent">#ff8a5c</item>
+        <item name="android:textColorPrimary">#f1ece1</item>
+    </style>
+    <style name="App.Midnight">
+        <item name="android:windowBackground">@color/midnight</item>
+        <item name="android:colorBackground">@color/midnight</item>
+        <item name="android:colorBackgroundFloating">#101a38</item>
+        <item name="android:colorAccent">#6fa8ff</item>
+        <item name="android:textColorPrimary">#f2f5ff</item>
+    </style>
+    <style name="App.Red">
+        <item name="android:windowBackground">@color/red</item>
+        <item name="android:colorBackground">@color/red</item>
+        <item name="android:colorBackgroundFloating">#24090e</item>
+        <item name="android:colorAccent">#ff5a67</item>
+        <item name="android:textColorPrimary">#fff2f2</item>
+    </style>
+    <style name="App.Purple">
+        <item name="android:windowBackground">@color/purple</item>
+        <item name="android:colorBackground">@color/purple</item>
+        <item name="android:colorBackgroundFloating">#1b1030</item>
+        <item name="android:colorAccent">#b78bff</item>
+        <item name="android:textColorPrimary">#f7f2ff</item>
+    </style>
+    <style name="App.Contrast">
+        <item name="android:windowBackground">@color/contrast</item>
+        <item name="android:colorBackground">@color/contrast</item>
+        <item name="android:colorBackgroundFloating">#1c1c1c</item>
+        <item name="android:colorAccent">#ffe100</item>
+        <item name="android:textColorPrimary">#ffffff</item>
+    </style>
+    <color name="bg">#000000</color>
     <color name="accent">#FF8A5C</color>
-    <color name="text">#F1ECE1</color>
+    <color name="black">#000000</color>
+    <color name="glass">#0a0e16</color>
+    <color name="tide">#10201f</color>
+    <color name="midnight">#050a1c</color>
+    <color name="red">#100305</color>
+    <color name="purple">#0b0616</color>
+    <color name="contrast">#000000</color>
 </resources>

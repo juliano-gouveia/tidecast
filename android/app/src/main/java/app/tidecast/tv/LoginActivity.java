@@ -11,28 +11,52 @@ import java.util.*;
 public final class LoginActivity extends Activity {
     static final String SWITCH = "switch";
     private LinearLayout list;
-    private TextView message;
+    private TextView message, update, hint;
     private boolean busy;
+    private Ui.Theme dressed; // the theme this screen was drawn in
+    private boolean again; // opened again while it still wears an old theme
 
     @Override protected void onCreate(Bundle b) {
+        Ui.dress(this);
+        dressed = Ui.theme;
         super.onCreate(b);
         ListCache.dir = getCacheDir();
         App.upgrade(this);
         Updater.watch(getApplication());
         LinearLayout page = Ui.box(this, LinearLayout.VERTICAL);
-        int pad = Ui.dp(this, 48);
-        page.setPadding(pad, Ui.dp(this, 32), pad, 0);
-        page.addView(Ui.title(this, "Tidecast", 32));
-        page.addView(message = Ui.text(this, "", 16, Ui.DIM));
-        message.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 12));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(list = Ui.box(this, LinearLayout.VERTICAL));
-        page.addView(scroll, Ui.lp(Ui.FILL, 0, 1));
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.setClipChildren(false);
+        TextView brand = Ui.display(this, "Tidecast", 20);
+        brand.setPadding(0, Ui.dp(this, 40), 0, 0);
+        page.addView(brand, Ui.lp(Ui.WRAP, Ui.WRAP, 0));
+        page.addView(message = Ui.display(this, "", 42));
+        message.setGravity(Gravity.CENTER);
+        message.setPadding(0, Ui.dp(this, 44), 0, Ui.dp(this, 26));
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setClipToPadding(false); scroll.setClipChildren(false);
+        scroll.addView(list = Ui.box(this, LinearLayout.HORIZONTAL));
+        list.setClipChildren(false); list.setClipToPadding(false);
+        int pad = Ui.dp(this, 40);
+        list.setPadding(pad, Ui.dp(this, 24), pad, Ui.dp(this, 24));
+        page.addView(scroll, Ui.lp(Ui.WRAP, Ui.WRAP, 0));
+        page.addView(new Space(this), Ui.lp(1, 0, 1));
+        page.addView(update = Ui.tab(this, "Check for updates", v -> Updater.check(this, true)), Ui.lp(Ui.WRAP, Ui.WRAP, 0));
+        update.setTextSize(15);
+        hint = Ui.text(this, "Hold OK on a profile to delete it.   Version " + Updater.version(this), 13, Ui.DIM);
+        hint.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 30));
+        page.addView(hint, Ui.lp(Ui.WRAP, Ui.WRAP, 0));
         setContentView(page);
-        if (b == null) begin();
+        if (b == null || b.getBoolean("again")) begin();
     }
-    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); begin(); }
-    @Override protected void onResume() { super.onResume(); draw(); if (!busy) Updater.resumed(this); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); if (dressed == Ui.theme) begin(); else again = true; }
+    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putBoolean("again", again); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (!busy && dressed != Ui.theme) { recreate(); return; }
+        draw();
+        if (!busy) Updater.resumed(this);
+    }
     @Override protected void onPause() { super.onPause(); Updater.paused(this); }
 
     /** Goes straight in when there is nothing to choose. */
@@ -48,33 +72,51 @@ public final class LoginActivity extends Activity {
         if (!busy) message.setText("Who is watching?");
         list.removeAllViews();
         for (Profile p : all) {
-            TextView t = Ui.button(this, p.name + (p.hasCode() && p.askOpen ? "   🔒" : ""), v -> pick(p));
-            t.setTextSize(22); t.setTextColor(Ui.textColors(Ui.TEXT));
+            View t = tile(Ui.face(this, p, 124, 62), p.name + (p.hasCode() && p.askOpen ? "  🔒" : ""), () -> pick(p));
             t.setOnLongClickListener(v -> { Pin.guard(this, p, "Code for " + p.name, () -> delete(this, p, this::draw)); return true; });
-            list.addView(t, Ui.lp(Ui.dp(this, 360), Ui.WRAP, 0));
         }
-        TextView add = Ui.button(this, "+ Add a profile", v -> Ui.ask(this, "Name for the new profile", "", name -> {
+        TextView plus = Ui.title(this, "+", 44);
+        plus.setTextColor(Ui.DIM);
+        plus.setGravity(Gravity.CENTER);
+        plus.setBackground(Ui.round(Ui.alpha(Ui.TEXT, 0x1C), Ui.dp(this, 62)));
+        tile(plus, "Add profile", () -> Ui.ask(this, "Name for the new profile", "", name -> {
             Profile p = new Profile();
             p.name = name;
             App.save(this, p);
             pick(p);
         }));
-        LinearLayout.LayoutParams gap = Ui.lp(Ui.dp(this, 360), Ui.WRAP, 0);
-        gap.topMargin = Ui.dp(this, 10);
-        list.addView(add, gap);
-        list.addView(Ui.button(this, "Check for updates", v -> Updater.check(this, true)), Ui.lp(Ui.dp(this, 360), Ui.WRAP, 0));
-        TextView hint = Ui.text(this, "Hold OK on a profile to delete it.   Version " + Updater.version(this), 13, Ui.DIM);
-        hint.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), 0, Ui.dp(this, 20));
-        list.addView(hint);
         int at = 0;
         String last = App.prefs(this).getString("last", "");
         for (int i = 0; i < all.size(); i++) if (all.get(i).id.equals(last)) at = i;
         list.getChildAt(at).requestFocus();
     }
+    /** A square face with the name below it. */
+    private View tile(TextView face, String name, Runnable click) {
+        LinearLayout t = Ui.box(this, LinearLayout.VERTICAL);
+        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        t.setFocusable(true); t.setClickable(true);
+        t.setContentDescription(name);
+        face.setDuplicateParentStateEnabled(true);
+        t.addView(face, Ui.lp(Ui.dp(this, 124), Ui.dp(this, 124), 0));
+        TextView label = Ui.text(this, name, 17, Ui.DIM);
+        label.setTextColor(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{Ui.TEXT, Ui.DIM}));
+        label.setDuplicateParentStateEnabled(true);
+        label.setGravity(Gravity.CENTER);
+        Ui.oneLine(label);
+        label.setPadding(0, Ui.dp(this, 12), 0, 0);
+        t.addView(label, Ui.lp(Ui.dp(this, 136), Ui.WRAP, 0));
+        t.setOnClickListener(v -> click.run());
+        t.setAlpha(0.6f);
+        t.setOnFocusChangeListener((v, on) -> v.animate().alpha(on ? 1 : 0.6f).scaleX(on ? 1.18f : 1).scaleY(on ? 1.18f : 1).setDuration(180).start());
+        LinearLayout.LayoutParams p = Ui.lp(Ui.WRAP, Ui.WRAP, 0);
+        p.leftMargin = p.rightMargin = Ui.dp(this, 14);
+        list.addView(t, p);
+        return t;
+    }
 
     static void delete(Activity a, Profile p, Runnable after) {
-        new AlertDialog.Builder(a).setMessage("Delete the profile \"" + p.name + "\", with its favourites, history and settings? Sources that no other profile uses are deleted too.")
-                .setPositiveButton("Delete", (d, w) -> { App.deleteProfile(a, p); after.run(); }).setNegativeButton("Keep", null).show();
+        new Sheet(a).setMessage("Delete the profile \"" + p.name + "\", with its favourites, history and settings? Sources that no other profile uses are deleted too.")
+                .setPositiveButton("Delete", (d, w) -> { App.deleteProfile(a, p); after.run(); }).setNegativeButton("Keep", null).open();
     }
 
     private void pick(Profile p) {
@@ -103,8 +145,8 @@ public final class LoginActivity extends Activity {
     }
     /** A source that stopped working must not lock anyone out of fixing it. */
     private void trouble(Profile p, String error) {
-        AlertDialog.Builder d = new AlertDialog.Builder(this).setTitle("Could not open " + p.name).setMessage(error)
+        Sheet d = new Sheet(this).setTitle("Could not open " + p.name).setMessage(error)
                 .setPositiveButton("Try again", (x, w) -> open(p)).setNegativeButton("Close", null);
-        d.setNeutralButton("Settings", (x, w) -> SettingsActivity.open(this)).show();
+        d.setNeutralButton("Settings", (x, w) -> SettingsActivity.open(this)).open();
     }
 }

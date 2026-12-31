@@ -14,6 +14,13 @@ import java.util.regex.*;
 final class Provider {
     static final String UA = "Tidecast/1.0";
 
+    /** What is known about one movie or series. Any part can be missing. */
+    static final class Details {
+        String plot = "", cast = "", backdrop = "";
+        final List<String> facts = new ArrayList<>();
+        List<Item> episodes = new ArrayList<>();
+    }
+
     static final class Show { long start, stop; String title = "", text = ""; }
 
     /** An error whose message is safe to show: it never contains the login or address. */
@@ -103,11 +110,30 @@ final class Provider {
                 JsonToken v = r.peek();
                 // Nested containers under numeric keys are more entries; others are details we skip.
                 if ((v == JsonToken.BEGIN_OBJECT || v == JsonToken.BEGIN_ARRAY) && k.matches("\\d+")) each(r, out);
+                else if (v == JsonToken.BEGIN_OBJECT && k.equals("info")) for (Map.Entry<String, String> e : flat(r).entrySet()) m.put("info." + e.getKey(), e.getValue());
                 else m.put(k, str(r));
             }
             r.endObject();
             if (!m.isEmpty()) out.accept(m);
         } else r.skipValue();
+    }
+
+    /** The plain values of one object. Of a list, such as backdrop pictures, the first. */
+    private static Map<String, String> flat(JsonReader r) throws IOException {
+        Map<String, String> m = new HashMap<>();
+        if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); return m; }
+        r.beginObject();
+        while (r.hasNext()) {
+            String k = r.nextName();
+            if (r.peek() != JsonToken.BEGIN_ARRAY) { m.put(k, str(r)); continue; }
+            r.beginArray();
+            String first = r.hasNext() ? str(r) : "";
+            while (r.hasNext()) r.skipValue();
+            r.endArray();
+            m.put(k, first);
+        }
+        r.endObject();
+        return m;
     }
 
     private static String get(Map<String, String> m, String... keys) {
@@ -219,33 +245,64 @@ final class Provider {
         return out;
     }
 
-    List<Item> episodes(Item series) throws IOException {
-        if (series.episodes != null) return series.episodes;
-        List<Item> out = new ArrayList<>();
-        api("get_series_info", "&series_id=" + Uri.encode(series.id), r -> {
-            r.beginObject();
-            while (r.hasNext()) {
-                if (!r.nextName().equals("episodes")) { r.skipValue(); continue; }
-                each(r, m -> {
-                    Item e = new Item();
-                    e.kind = Item.EPISODE;
-                    e.id = get(m, "id");
-                    if (e.id.isEmpty()) return;
-                    e.season = num(get(m, "season"), 1);
-                    e.number = num(get(m, "episode_num"), 0);
-                    e.name = get(m, "title");
-                    if (e.name.isEmpty()) e.name = "Episode " + e.number;
-                    e.show = series.name; e.source = series.source;
-                    if (!get(m, "container_extension").isEmpty()) e.ext = get(m, "container_extension");
-                    out.add(e);
-                });
-            }
-            r.endObject();
-            return null;
-        });
-        sort(out);
-        series.episodes = out;
+    private final Map<String, Details> known = new LinkedHashMap<String, Details>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Details> e) { return size() > 80; }
+    };
+    /** Details that were already fetched, else null. Never waits. */
+    Details peek(Item i) { synchronized (known) { return known.get(i.key()); } }
+
+    Details details(Item i) throws IOException {
+        Details d = peek(i);
+        if (d != null) return d;
+        Details out = new Details();
+        boolean series = i.kind.equals(Item.SERIES);
+        if (i.episodes != null) out.episodes = i.episodes;
+        if (xtream() && i.url == null && !i.live()) {
+            Map<String, String> m = new HashMap<>();
+            api(series ? "get_series_info" : "get_vod_info", (series ? "&series_id=" : "&vod_id=") + Uri.encode(i.id), r -> {
+                if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); return null; }
+                r.beginObject();
+                while (r.hasNext()) {
+                    String k = r.nextName();
+                    if (k.equals("info")) m.putAll(flat(r));
+                    else if (k.equals("episodes") && series) each(r, x -> episode(i, x, out.episodes));
+                    else r.skipValue();
+                }
+                r.endObject();
+                return null;
+            });
+            out.plot = get(m, "plot", "description").trim();
+            out.cast = get(m, "cast", "actors").trim();
+            out.backdrop = get(m, "backdrop_path", "cover_big");
+            String year = get(m, "releasedate", "releaseDate", "release_date", "year"), genre = get(m, "genre").trim(), time = length(m);
+            if (year.matches("(19|20)\\d\\d.*") && !i.name.contains(year.substring(0, 4))) out.facts.add(year.substring(0, 4));
+            try { double n = Double.parseDouble(get(m, "rating")); if (n > 0 && n <= 10) out.facts.add(String.format(Locale.ROOT, "★ %.1f", n)); } catch (NumberFormatException ignored) { }
+            if (!time.isEmpty() && !series) out.facts.add(time);
+            if (!genre.isEmpty()) out.facts.add(genre);
+        }
+        sort(out.episodes);
+        synchronized (known) { known.put(i.key(), out); }
         return out;
+    }
+    private static String length(Map<String, String> m) {
+        int min = num(get(m, "duration_secs"), 0) / 60;
+        String[] t = get(m, "duration").split(":");
+        if (min == 0 && t.length == 3) min = num(t[0], 0) * 60 + num(t[1], 0);
+        return min <= 0 ? "" : min < 60 ? min + " min" : min / 60 + " h" + (min % 60 > 0 ? " " + min % 60 + " min" : "");
+    }
+    private static void episode(Item series, Map<String, String> m, List<Item> out) {
+        Item e = new Item();
+        e.kind = Item.EPISODE;
+        e.id = get(m, "id");
+        if (e.id.isEmpty()) return;
+        e.season = num(get(m, "season"), 1);
+        e.number = num(get(m, "episode_num"), 0);
+        e.name = get(m, "title");
+        if (e.name.isEmpty()) e.name = "Episode " + e.number;
+        e.show = series.name; e.source = series.source;
+        e.logo = get(m, "info.movie_image"); e.plot = get(m, "info.plot");
+        if (!get(m, "container_extension").isEmpty()) e.ext = get(m, "container_extension");
+        out.add(e);
     }
     private static void sort(List<Item> eps) {
         Collections.sort(eps, (a, b) -> a.season != b.season ? Integer.compare(a.season, b.season) : Integer.compare(a.number, b.number));

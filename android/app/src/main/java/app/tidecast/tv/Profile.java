@@ -9,7 +9,7 @@ import org.json.*;
 
 /** A person using Tidecast: their sources, settings and optional code. */
 final class Profile {
-    String id = UUID.randomUUID().toString(), name = "", salt = "", hash = "", current = "", start = Item.LIVE;
+    String id = UUID.randomUUID().toString(), name = "", salt = "", hash = "", current = "", start = BrowseActivity.HOME;
     final List<String> sources = new ArrayList<>();
     boolean askOpen = true, askSettings, auto, merge, recent = true, movies = true, series = true, next = true, catchUp = true, sort;
 
@@ -37,14 +37,17 @@ final class Profile {
     }
 
     JSONObject json() throws JSONException {
-        return new JSONObject().put("id", id).put("name", name).put("salt", salt).put("hash", hash).put("current", current).put("start", start)
+        return new JSONObject().put("id", id).put("name", name).put("salt", salt).put("hash", hash).put("current", current).put("open", start)
                 .put("sources", new JSONArray(sources)).put("askOpen", askOpen).put("askSettings", askSettings).put("auto", auto).put("merge", merge)
                 .put("recent", recent).put("movies", movies).put("series", series).put("next", next).put("catchUp", catchUp).put("sort", sort);
     }
     static Profile from(JSONObject o) {
         Profile p = new Profile();
         p.id = o.optString("id"); p.name = o.optString("name"); p.salt = o.optString("salt"); p.hash = o.optString("hash");
-        p.current = o.optString("current"); p.start = o.optString("start", Item.LIVE);
+        p.current = o.optString("current"); 
+        // Before version 2 there was no Home, and Live was what everyone started with.
+        String old = o.optString("start", Item.LIVE);
+        p.start = o.optString("open", old.equals(Item.LIVE) ? BrowseActivity.HOME : old);
         JSONArray a = o.optJSONArray("sources");
         for (int i = 0; a != null && i < a.length(); i++) p.sources.add(a.optString(i));
         p.askOpen = o.optBoolean("askOpen", true); p.askSettings = o.optBoolean("askSettings"); p.auto = o.optBoolean("auto"); p.merge = o.optBoolean("merge");

@@ -136,7 +136,8 @@ final class Library {
         for (String kind : new ArrayList<>(views.keySet())) views.put(kind, build(kind));
     }
 
-    List<Item> episodes(Item s) throws IOException { return of(s).episodes(s); }
+    Provider.Details peek(Item i) { return of(i).peek(i); }
+    Provider.Details details(Item i) throws IOException { return of(i).details(i); }
     List<String> sources(Item i) { return of(i).sources(i); }
     List<Provider.Show> guide(Item i) throws IOException { return of(i).guide(i); }
 }

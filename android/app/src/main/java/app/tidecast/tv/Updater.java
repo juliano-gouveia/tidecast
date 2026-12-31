@@ -81,10 +81,10 @@ final class Updater {
     }
 
     private static void offer(Activity a, Release r) {
-            AlertDialog d = new AlertDialog.Builder(a).setTitle("Tidecast " + r.version + " is available")
+            Sheet d = new Sheet(a).setTitle("Tidecast " + r.version + " is available")
                     .setMessage(r.notes.isEmpty() ? "You have version " + version(a) + "." : r.notes)
-                    .setPositiveButton("Update", (x, w) -> download(a, r)).setNegativeButton("Later", null).show();
-            Button b = d.getButton(AlertDialog.BUTTON_POSITIVE);
+                    .setPositiveButton("Update", (x, w) -> download(a, r)).setNegativeButton("Later", null).open();
+            TextView b = d.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
             b.setFocusableInTouchMode(true);
             b.requestFocus();
     }
@@ -116,17 +116,17 @@ final class Updater {
 
     private static void download(Activity a, Release r) {
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
-            new AlertDialog.Builder(a).setTitle("Allow Tidecast to update itself")
+            new Sheet(a).setTitle("Allow Tidecast to update itself")
                     .setMessage("Turn on Tidecast under \"Install unknown apps\", then come back here.\n\nOn Fire TV this is in Settings, My Fire TV, Developer options.")
                     .setPositiveButton("Open settings", (d, w) -> {
                         found = r; // offer it again on return
                         try { a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName()))); }
                         catch (ActivityNotFoundException | SecurityException e) { a.startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-                    }).setNegativeButton("Not now", null).show();
+                    }).setNegativeButton("Not now", null).open();
             return;
         }
         busy = true;
-        AlertDialog wait = new AlertDialog.Builder(a).setMessage("Downloading Tidecast " + r.version + "…").setCancelable(false).show();
+        Sheet wait = new Sheet(a).setMessage("Downloading Tidecast " + r.version + "…").cancelable(false).open();
         Context app = a.getApplicationContext();
         App.run(() -> { install(app, r); return true; }, (ok, error) -> {
             busy = false;

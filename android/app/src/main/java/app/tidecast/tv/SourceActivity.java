@@ -22,14 +22,15 @@ public final class SourceActivity extends Activity {
     private EditText name, server, user, pass, url;
 
     @Override protected void onCreate(Bundle b) {
+        Ui.dress(this);
         super.onCreate(b);
         if (App.who == null) { finish(); return; }
         LinearLayout page = Ui.box(this, LinearLayout.HORIZONTAL);
-        int pad = Ui.dp(this, 48);
+        int pad = Ui.dp(this, 56);
         page.setPadding(pad, Ui.dp(this, 32), pad, Ui.dp(this, 24));
 
         LinearLayout left = Ui.box(this, LinearLayout.VERTICAL);
-        left.addView(Ui.title(this, App.who.name, 28));
+        left.addView(Ui.display(this, "Add a source", 40));
         TextView hint = Ui.text(this, "Add your own provider login or playlist. Tidecast has no channels of its own.\n\nTyping is easier with the keyboard in the Fire TV app on your phone.", 15, Ui.DIM);
         hint.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 40), Ui.dp(this, 16));
         left.addView(hint);
@@ -39,11 +40,16 @@ public final class SourceActivity extends Activity {
         page.addView(ls, Ui.lp(0, Ui.FILL, 1));
 
         LinearLayout form = Ui.box(this, LinearLayout.VERTICAL);
-        form.addView(Ui.title(this, "Add a source", 20));
+        TextView to = Ui.strong(this, "For " + App.who.name, 15);
+        to.setTextColor(Ui.DIM);
+        form.addView(to);
         LinearLayout kinds = Ui.box(this, LinearLayout.HORIZONTAL);
         for (int i = 0; i < TYPES.length; i++) {
             int n = i;
-            kinds.addView(kindButtons[i] = Ui.button(this, LABELS[i], v -> choose(n)));
+            kindButtons[i] = Ui.tab(this, LABELS[i], v -> choose(n));
+            LinearLayout.LayoutParams kp = Ui.lp(Ui.WRAP, Ui.WRAP, 0);
+            kp.rightMargin = Ui.dp(this, 24);
+            kinds.addView(kindButtons[i], kp);
         }
         put(form, kinds);
         int plain = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, web = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
@@ -55,8 +61,8 @@ public final class SourceActivity extends Activity {
         // The TV keyboard covers the button, so its Done key submits too.
         for (EditText last : new EditText[]{pass, url}) Ui.onDone(last, this::submit);
         for (EditText e : new EditText[]{name, server, user}) e.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        TextView add = Ui.button(this, "Add source", v -> submit());
-        add.setTextColor(Ui.textColors(Ui.TEXT)); add.setBackground(Ui.focusable(this, Ui.RAISE)); add.setGravity(Gravity.CENTER);
+        TextView add = Ui.action(this, "Add source", 0, v -> submit());
+        add.setMinHeight(Ui.dp(this, 44));
         put(form, add);
         put(form, message = Ui.text(this, "", 15, 0xFFFFB59A));
         ScrollView scroll = new ScrollView(this);
@@ -85,7 +91,7 @@ public final class SourceActivity extends Activity {
 
     private void put(LinearLayout l, View v) {
         LinearLayout.LayoutParams p = Ui.lp(Ui.FILL, Ui.WRAP, 0);
-        p.topMargin = Ui.dp(this, 9);
+        p.topMargin = Ui.dp(this, 11);
         l.addView(v, p);
     }
     private void choose(int n) {

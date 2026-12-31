@@ -9,6 +9,7 @@ An open source IPTV player for Fire TV, Android TV and your computer. It is only
 - Parental codes: ask for 4 digits to open a profile, to change its settings, or both
 - Several sources at once: switch between them or merge them into one list
 - Hide categories you do not want, per profile and per source
+- Pin categories to the top, put them in your own order, and find them by name or by source
 - Programme guide, resume where you stopped, next episode plays by itself
 - Lists refresh by themselves (every 6 hours unless you change it) or when you ask
 - The TV app looks for a new version here when it opens. You can turn that off
@@ -33,7 +34,7 @@ Needs Android 6 or newer. Fire TV models that run Vega OS cannot install Android
 2. Install it with the Downloader app, or with `adb install -r Tidecast-FireTV.apk`.
 3. To let it update itself, allow Tidecast under "Install unknown apps". Android asks you to confirm each update.
 
-To hide a category, hold OK on it in the list, or open Settings and choose the source. For a child's profile, set a code and turn on "Ask for the code to change its settings and sources", otherwise hidden categories can be shown again.
+Hold OK on a category (right-click on a computer) to pin it to the top or hide it. Hidden ones come back in Settings, under the source's name. To change the order, press Reorganise next to the category search, press OK on a category, move it with Up and Down, and press OK again. On a computer, drag them. For a child's profile, set a code and turn on "Ask for the code to change its settings and sources", otherwise hidden categories can be shown again.
 
 **Remote:** Up and Down change channel. OK shows the guide. Hold OK, or press Menu, to add a favourite. Play/Pause pauses live TV and then returns to live.
 

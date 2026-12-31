@@ -61,7 +61,7 @@ export async function removeSource(p, id) {
 export async function deleteProfile(p) {
   for (const id of [...p.sources]) await removeSource(p, id);
   store.set('people', people().filter((x) => x.id !== p.id));
-  for (const k of ['favs.', 'hidden.', 'recent.', 'resume.', 'pin.']) store.drop(k + p.id);
+  for (const k of ['favs.', 'hidden.', 'recent.', 'resume.', 'pin.', 'pins.', 'order.']) store.drop(k + p.id);
 }
 
 // ---- codes ----

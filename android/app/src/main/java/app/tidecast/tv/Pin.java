@@ -2,10 +2,10 @@ package app.tidecast.tv;
 
 import android.app.*;
 import android.content.SharedPreferences;
+import android.graphics.*;
 import android.view.*;
-import android.widget.*;
 
-/** Asks for a profile's 4 digit code, with keys that work from a remote. */
+/** Asks for a profile's 4 digit code, with the same remote buttons as Fire TV's PIN screens. */
 final class Pin {
     private static final int TRIES = 5;
     private static final long PAUSE = 60_000;
@@ -44,54 +44,115 @@ final class Pin {
     }
 
     private static void pad(Activity a, String title, Entry entry) {
-        LinearLayout box = Ui.box(a, LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setBackgroundColor(Ui.PANEL);
-        int s = Ui.dp(a, 20);
-        box.setPadding(s, s, s, s);
-        TextView head = Ui.title(a, title, 18), dots = Ui.text(a, "○ ○ ○ ○", 26, Ui.ACCENT);
-        head.setGravity(Gravity.CENTER);
-        dots.setGravity(Gravity.CENTER);
-        dots.setPadding(0, Ui.dp(a, 8), 0, Ui.dp(a, 8));
-        box.addView(head); box.addView(dots);
-        Dialog d = new Dialog(a);
-        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        StringBuilder typed = new StringBuilder();
-        Runnable draw = () -> { StringBuilder t = new StringBuilder(); for (int i = 0; i < 4; i++) t.append(i > 0 ? " " : "").append(i < typed.length() ? "●" : "○"); dots.setText(t); };
-        Got press = key -> {
-            if (key.equals("⌫")) { if (typed.length() > 0) typed.setLength(typed.length() - 1); draw.run(); return; }
-            if (typed.length() >= 4) return;
-            typed.append(key);
-            draw.run();
-            if (typed.length() < 4) return;
-            String code = typed.toString();
-            typed.setLength(0);
+        Wheel w = new Wheel(a, title);
+        AlertDialog d = new AlertDialog.Builder(a).setView(w).create();
+        w.full = code -> {
+            if (!d.isShowing()) return;
             String again = entry.enter(code);
-            if (again == null) { d.dismiss(); return; }
-            head.setText(again);
-            draw.run();
+            if (again == null) d.dismiss(); else w.reset(again);
         };
-        String[] keys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0"};
-        LinearLayout row = null;
-        View five = null;
-        for (int i = 0; i < keys.length; i++) {
-            if (i % 3 == 0) box.addView(row = Ui.box(a, LinearLayout.HORIZONTAL));
-            String key = keys[i];
-            TextView t = Ui.button(a, key, v -> press.got(key));
-            t.setTextSize(20); t.setTextColor(Ui.textColors(Ui.TEXT)); t.setGravity(Gravity.CENTER);
-            if (key.equals("⌫")) t.setContentDescription("Delete");
-            row.addView(t, Ui.lp(Ui.dp(a, 72), Ui.dp(a, 46), 0));
-            if (key.equals("5")) five = t;
-        }
-        d.setContentView(box);
-        d.setOnKeyListener((x, code, e) -> {
-            int n = code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9 ? code - KeyEvent.KEYCODE_0
-                    : code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_9 ? code - KeyEvent.KEYCODE_NUMPAD_0 : -1;
-            if (n < 0 && code != KeyEvent.KEYCODE_DEL) return false;
-            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) press.got(n < 0 ? "⌫" : String.valueOf(n));
-            return true;
-        });
+        d.setOnKeyListener((x, key, e) -> w.press(key, e));
         d.show();
-        five.requestFocus();
+        if (d.getWindow() != null) d.getWindow().setLayout(Ui.dp(a, 340), WindowManager.LayoutParams.WRAP_CONTENT);
+    }
+
+    /** Works like the PIN screens on Fire TV: the ring and OK enter digits, Menu switches to 5-9, Rewind deletes, Fast-forward shows. */
+    private static final class Wheel extends View {
+        private static final int[] KEYS = {KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT};
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float u; // one dp
+        private String title, code = "";
+        private boolean high, show;
+        private int lit = -1;
+        private final Runnable unlit = () -> { lit = -1; invalidate(); };
+        Got full;
+
+        Wheel(Activity a, String title) {
+            super(a);
+            u = getResources().getDisplayMetrics().density;
+            reset(title);
+        }
+        void reset(String t) { title = t; code = ""; high = false; setContentDescription(t); announceForAccessibility(t); invalidate(); }
+        @Override protected void onMeasure(int w, int h) { setMeasuredDimension(MeasureSpec.getSize(w), (int) (350 * u)); }
+
+        /** Digits by place: 0 is the middle, then clockwise from the top. */
+        private int digit(int place) { return high ? (place == 0 ? 9 : place + 4) : place; }
+        private void add(int n) {
+            if (code.length() == 4) return;
+            code += n;
+            if (code.length() == 4) { String done = code; postDelayed(() -> { if (done.equals(code)) full.got(done); }, 150); }
+            invalidate();
+        }
+        private void place(int at) { add(digit(at)); lit = at; removeCallbacks(unlit); postDelayed(unlit, 150); }
+        private void delete() { if (!code.isEmpty() && code.length() < 4) { code = code.substring(0, code.length() - 1); invalidate(); } }
+
+        boolean press(int key, KeyEvent e) {
+            boolean down = e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0;
+            if (key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) key = KeyEvent.KEYCODE_DPAD_CENTER;
+            for (int i = 0; i < KEYS.length; i++) if (KEYS[i] == key) { if (down) place(i); return true; }
+            if (key >= KeyEvent.KEYCODE_0 && key <= KeyEvent.KEYCODE_9) { if (down) add(key - KeyEvent.KEYCODE_0); return true; }
+            if (key >= KeyEvent.KEYCODE_NUMPAD_0 && key <= KeyEvent.KEYCODE_NUMPAD_9) { if (down) add(key - KeyEvent.KEYCODE_NUMPAD_0); return true; }
+            switch (key) {
+                case KeyEvent.KEYCODE_MENU: if (down) { high = !high; invalidate(); } return true;
+                case KeyEvent.KEYCODE_MEDIA_REWIND: case KeyEvent.KEYCODE_DEL: if (down) delete(); return true;
+                case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: if (down) { show = !show; invalidate(); } return true;
+                default: return false; // Back closes the dialog, volume still works
+            }
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getAction() != MotionEvent.ACTION_UP) return true;
+            float x = e.getX() - getWidth() / 2f, y = e.getY() - 205 * u;
+            double r = Math.hypot(x, y);
+            if (r < 36 * u) place(0);
+            else if (r < 85 * u) place(Math.abs(x) > Math.abs(y) ? (x > 0 ? 2 : 4) : (y > 0 ? 3 : 1));
+            else if (y > 85 * u) { if (x < 0) delete(); else high = !high; }
+            else if (y < -100 * u) show = !show;
+            invalidate();
+            return true;
+        }
+
+        private void text(Canvas c, String s, float x, float y, float size, int color, Paint.Align align) {
+            paint.setStyle(Paint.Style.FILL); paint.setTextSize(size * u); paint.setColor(color); paint.setTextAlign(align);
+            c.drawText(s, x, y - (paint.ascent() + paint.descent()) / 2, paint);
+        }
+        /** The remote's button in a small circle, then what it does. */
+        private void hint(Canvas c, int icon, String s, float x, float y) {
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.2f * u); paint.setColor(Ui.DIM);
+            c.drawCircle(x + 10 * u, y, 9 * u, paint);
+            float m = x + 10 * u;
+            if (icon == 0) for (int i = -1; i <= 1; i++) c.drawLine(m - 4 * u, y + i * 3 * u, m + 4 * u, y + i * 3 * u, paint);
+            else {
+                paint.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 2; i++) {
+                    Path t = new Path(); float from = m + icon * (i * 5 - 5) * u;
+                    t.moveTo(from, y - 4 * u); t.lineTo(from + icon * 5 * u, y); t.lineTo(from, y + 4 * u); t.close();
+                    c.drawPath(t, paint);
+                }
+            }
+            text(c, s, x + 26 * u, y, 14, Ui.DIM, Paint.Align.LEFT);
+        }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), mid = w / 2, side = 24 * u, slot = (w - 2 * side) / 4, cy = 205 * u;
+            c.drawColor(Ui.PANEL);
+            text(c, title, side, 26 * u, 16, Ui.TEXT, Paint.Align.LEFT);
+            for (int i = 0; i < 4; i++) {
+                float x = side + slot * i;
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(2 * u); paint.setColor(i == code.length() ? Ui.ACCENT : Ui.DIM);
+                c.drawLine(x + 4 * u, 76 * u, x + slot - 4 * u, 76 * u, paint);
+                if (i >= code.length()) continue;
+                if (show) text(c, code.substring(i, i + 1), x + slot / 2, 58 * u, 22, Ui.TEXT, Paint.Align.CENTER);
+                else { paint.setStyle(Paint.Style.FILL); paint.setColor(Ui.TEXT); c.drawCircle(x + slot / 2, 58 * u, 5 * u, paint); }
+            }
+            hint(c, 1, show ? "Hide PIN" : "Show PIN", side, 97 * u);
+            paint.setStyle(Paint.Style.FILL); paint.setColor(Ui.RAISE); c.drawCircle(mid, cy, 82 * u, paint);
+            if (lit > 0) { paint.setColor(Ui.ACCENT); c.drawArc(mid - 82 * u, cy - 82 * u, mid + 82 * u, cy + 82 * u, lit * 90 - 225, 90, true, paint); }
+            paint.setColor(lit == 0 ? Ui.ACCENT : Ui.PANEL); c.drawCircle(mid, cy, 38 * u, paint);
+            float r = 60 * u;
+            float[][] at = {{0, 0}, {0, -r}, {r, 0}, {0, r}, {-r, 0}};
+            for (int i = 0; i < 5; i++) text(c, "" + digit(i), mid + at[i][0], cy + at[i][1], 22, Ui.TEXT, Paint.Align.CENTER);
+            hint(c, -1, "Delete", side, 322 * u);
+            hint(c, 0, high ? "0–4" : "5–9", w - side - 62 * u, 322 * u);
+        }
     }
 }

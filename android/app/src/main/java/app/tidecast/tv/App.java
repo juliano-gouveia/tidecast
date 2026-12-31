@@ -133,6 +133,7 @@ final class App {
         SharedPreferences.Editor e = prefs(c).edit();
         for (String k : new String[]{"favs.", "hidden.", "recent.", "pinTries.", "pinWait."}) e.remove(k + p.id);
         e.apply();
+        clearOrder(c, p);
         resume(c, p).edit().clear().apply();
         if (who != null && who.id.equals(p.id)) { who = null; library = null; }
     }
@@ -150,9 +151,19 @@ final class App {
     static Set<String> hidden(Context c, Profile p) { return new HashSet<>(prefs(c).getStringSet("hidden." + p.id, Collections.emptySet())); }
     static void hide(Context c, Profile p, Set<String> all) { prefs(c).edit().putStringSet("hidden." + p.id, new HashSet<>(all)).apply(); changed = true; }
 
-    static List<String> recent(Context c, Profile p) {
+    /** The profile's own order of categories. "pins." come first, then "order.", then the rest as the source lists them. */
+    static List<String> order(Context c, String which, String kind) { return names(c, which + who.id + "." + kind); }
+    static void saveOrder(Context c, String which, String kind, List<String> names) { prefs(c).edit().putString(which + who.id + "." + kind, new JSONArray(names).toString()).apply(); }
+    static void clearOrder(Context c, Profile p) {
+        SharedPreferences.Editor e = prefs(c).edit();
+        for (String k : new String[]{Item.LIVE, Item.MOVIES, Item.SERIES}) e.remove("pins." + p.id + "." + k).remove("order." + p.id + "." + k);
+        e.apply();
+    }
+
+    static List<String> recent(Context c, Profile p) { return names(c, "recent." + p.id); }
+    private static List<String> names(Context c, String key) {
         List<String> out = new ArrayList<>();
-        try { JSONArray a = new JSONArray(prefs(c).getString("recent." + p.id, "[]")); for (int i = 0; i < a.length(); i++) out.add(a.getString(i)); } catch (JSONException ignored) { }
+        try { JSONArray a = new JSONArray(prefs(c).getString(key, "[]")); for (int i = 0; i < a.length(); i++) out.add(a.getString(i)); } catch (JSONException ignored) { }
         return out;
     }
     static void watched(Context c, Item i) {

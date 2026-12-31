@@ -225,6 +225,7 @@ function settings() {
         button('Remove', async () => { if (confirm(`Remove "${s.name}" from ${p.name}, with its favourites here?`)) { await removeSource(p, s.id); keep(); } }))),
       row('', button('Add a source', () => { changed = false; dlg.close(); sourceScreen(); })),
       toggle('Merge sources into one list', 'merge'),
+      row('Your order and pins of categories', button('Reset', () => { if (confirm('Remove all pins and your own order of categories?')) { store.drop('pins.' + p.id); store.drop('order.' + p.id); changed = true; toast('Done.'); } })),
       h('h3', {}, 'Watching'),
       toggle('Recently watched', 'recent'),
       row('', button('Clear recently watched', () => { if (confirm('Clear the recently watched list of ' + p.name + '?')) { store.drop('recent.' + p.id); changed = true; toast('Cleared.'); } })),
@@ -292,6 +293,7 @@ async function showFresh(manual) {
   if (tab !== 'live' && !manual && list.scrollTop > 0) return; // shown the next time this section opens
   const fresh = await provider.load(tab), at = list.scrollTop, side = $('.groups').scrollTop;
   if (!list.isConnected || !fresh.length) return;
+  if (moving) return; // shown the next time this section opens
   items = fresh;
   if (group && !items.some((i) => i.group === group)) group = '';
   $('.groups').replaceWith(groupList());
@@ -303,7 +305,7 @@ setInterval(() => { if (provider && refreshEvery() && Date.now() > notBefore && 
 
 let searchTimer, loadId = 0;
 let saveNow = () => {}; // keeps the place in what is playing when its window is taken away
-function leave() { saveNow(); saveNow = () => {}; cleanup(); cleanup = () => {}; player?.stop(); player = null; current = null; $('dialog')?.remove(); }
+function leave() { saveNow(); saveNow = () => {}; cleanup(); cleanup = () => {}; player?.stop(); player = null; current = null; $('dialog')?.remove(); $('.menu')?.remove(); }
 
 async function openTab(name) {
   leave();
@@ -323,16 +325,92 @@ async function openTab(name) {
   }
 }
 
+// ---- categories: search, pin, hide, reorganise --------------------------------
+let groupQuery = '', moving = false;
+const canOrder = () => ['live', 'movies', 'series'].includes(tab);
+const saved = (what) => store.get(what + who.id, {})[tab] || [];
+const save = (what, names) => store.set(what + who.id, { ...store.get(what + who.id, {}), [tab]: names });
+/** This profile's pins first, then its own order, then the rest as the source lists them. */
+function groupOrder() {
+  const info = new Map();
+  for (const i of items) {
+    const g = info.get(i.group) || info.set(i.group, { name: i.group, n: 0, from: new Set() }).get(i.group);
+    g.n++; g.from.add(i.from);
+  }
+  if (!canOrder()) return [...info.values()];
+  const pins = saved('pins.').filter((g) => info.has(g)), at = new Map([...pins, ...saved('order.').filter((g) => !pins.includes(g))].map((g, i) => [g, i]));
+  return [...info.values()].map((g) => ({ ...g, pinned: pins.includes(g.name) })).sort((a, b) => (at.get(a.name) ?? 1e9) - (at.get(b.name) ?? 1e9));
+}
+/** Categories this source does not have keep their place for the sources that do. */
+function saveOrder(list) {
+  const here = new Set(list.map((g) => g.name)), names = (on) => list.filter((g) => !!g.pinned === on).map((g) => g.name);
+  save('order.', [...names(false), ...saved('order.').filter((g) => !here.has(g))]);
+  save('pins.', [...names(true), ...saved('pins.').filter((g) => !here.has(g))]);
+}
+const redrawGroups = () => { const old = $('.groups'), at = old.scrollTop, next = groupList(); old.replaceWith(next); next.scrollTop = at; };
+
+function sidebar() {
+  groupQuery = ''; moving = false;
+  const button = h('button', { class: 'quiet', type: 'button', onclick: () => {
+    moving = !moving; groupQuery = input.value = ''; input.disabled = moving;
+    button.textContent = moving ? 'Done' : 'Reorganise';
+    if (moving) toast('Drag categories to move them, or use Alt with the Up and Down keys.');
+    redrawGroups();
+  } }, 'Reorganise');
+  const input = h('input', { type: 'search', placeholder: 'Find category', 'aria-label': 'Find a category or source', oninput: () => { groupQuery = input.value; redrawGroups(); } });
+  return h('div', { class: 'side' }, h('div', { class: 'side-tools' }, input, canOrder() && button), groupList());
+}
 function groupList() {
-  const counts = new Map();
-  const canHide = ['live', 'movies', 'series'].includes(tab);
-  for (const i of items) counts.set(i.group, (counts.get(i.group) || 0) + 1);
-  const row = (value, label, n) => h('button', { type: 'button', 'data-group': value, 'data-on': value === group, onclick: (e) => {
-    group = value;
-    for (const b of e.currentTarget.parentNode.children) b.toggleAttribute('data-on', b === e.currentTarget);
-    filter();
-  }, oncontextmenu: (e) => { if (value && canHide) { e.preventDefault(); hideGroup(value); } }, title: value && canHide ? 'Right-click to hide this category' : null }, h('span', {}, label), h('small', {}, n.toLocaleString()));
-  return h('div', { class: 'groups', role: 'group', 'aria-label': 'Categories' }, row('', 'Everything', items.length), [...counts].map(([g, n]) => row(g, g, n)));
+  const words = plain(groupQuery).split(/\s+/).filter(Boolean), all = groupOrder();
+  const row = (value, label, n, g) => h('button', { type: 'button', 'data-group': value, 'data-on': value === group, draggable: moving && !!g ? 'true' : null,
+    onclick: (e) => {
+      if (moving) return;
+      group = value;
+      for (const b of e.currentTarget.parentNode.children) b.toggleAttribute('data-on', b === e.currentTarget);
+      filter();
+    },
+    oncontextmenu: (e) => { if (!g || !canOrder() || moving) return; e.preventDefault(); groupMenu(e, g); },
+    ondragstart: (e) => { e.dataTransfer.setData('text/plain', value); e.dataTransfer.effectAllowed = 'move'; held = value; },
+    ondragover: (e) => { if (moving && g && held != null && held !== value) e.preventDefault(); },
+    ondrop: (e) => { e.preventDefault(); place(held, value); held = null; },
+    onkeydown: (e) => {
+      const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      if (!moving || !g || !e.altKey || !by) return;
+      e.preventDefault();
+      const to = all[all.indexOf(g) + by];
+      if (to) { place(value, to.name); [...$('.groups').children].find((b) => b.dataset.group === value)?.focus(); }
+    },
+    title: g && canOrder() && !moving ? 'Right-click to pin or hide' : null }, h('span', {}, (moving && g ? '↕ ' : '') + (g?.pinned ? '📌 ' : '') + label), h('small', {}, n.toLocaleString()));
+  let held = null;
+  /** Moves one category to where another is. Pinned ones stay together at the top. */
+  const place = (from, to) => {
+    const a = all.findIndex((g) => g.name === from), b = all.findIndex((g) => g.name === to);
+    if (a < 0 || b < 0 || a === b || !!all[a].pinned !== !!all[b].pinned) return;
+    all.splice(b, 0, ...all.splice(a, 1));
+    saveOrder(all); redrawGroups();
+  };
+  const show = all.filter((g) => words.every((w) => plain(g.name + ' ' + (provider.merged ? [...g.from].join(' ') : '')).includes(w)));
+  return h('div', { class: 'groups', role: 'group', 'aria-label': 'Categories' }, row('', 'Everything', items.length), show.map((g) => row(g.name, g.name, g.n, g)));
+}
+function groupMenu(e, g) {
+  $('.menu')?.remove();
+  const near = e.currentTarget.getBoundingClientRect();
+  const close = () => { menu.remove(); document.removeEventListener('pointerdown', outside, true); };
+  const outside = (x) => { if (!menu.contains(x.target)) close(); };
+  const act = (label, fn) => h('button', { type: 'button', role: 'menuitem', onclick: () => { close(); fn(); } }, label);
+  const menu = h('div', { class: 'menu', role: 'menu', onkeydown: (x) => {
+    if (x.key === 'Escape') { close(); e.target.closest('button')?.focus(); }
+    if (x.key === 'ArrowDown' || x.key === 'ArrowUp') { x.preventDefault(); (document.activeElement === menu.firstChild ? menu.lastChild : menu.firstChild).focus(); }
+  } }, act(g.pinned ? 'Unpin' : 'Pin to top', () => {
+    const pins = saved('pins.').filter((x) => x !== g.name);
+    save('pins.', g.pinned ? pins : [g.name, ...pins]);
+    redrawGroups();
+  }), act('Hide', () => hideGroup(g.name)));
+  app.append(menu);
+  menu.style.left = Math.min(e.clientX || near.left + 20, innerWidth - menu.offsetWidth - 8) + 'px';
+  menu.style.top = Math.min(e.clientY || near.bottom, innerHeight - menu.offsetHeight - 8) + 'px';
+  menu.firstChild.focus();
+  document.addEventListener('pointerdown', outside, true);
 }
 function hideGroup(g) {
   guardSettings(() => {
@@ -379,7 +457,7 @@ function liveView(view) {
   const inner = h('div', { class: 'rows' }), scroller = h('div', { class: 'channels', tabindex: '-1' }, inner);
   const info = h('div', { class: 'now' });
   view.className = 'live';
-  view.replaceChildren(groupList(), scroller, h('section', { class: 'watch', 'aria-label': 'Now playing' }, box, info));
+  view.replaceChildren(sidebar(), scroller, h('section', { class: 'watch', 'aria-label': 'Now playing' }, box, info));
 
   // Only rows on screen exist, so playlists with 50,000 channels stay fast.
   const paint = () => {
@@ -444,7 +522,7 @@ function gridView(view) {
   const io = new IntersectionObserver((e) => { if (e[0].isIntersecting && count < shown.length) { add(); io.unobserve(more); io.observe(more); } }, { root: pane, rootMargin: '600px' });
   render = () => { count = 0; pane.scrollTop = 0; grid.replaceChildren(); add(); if (!shown.length) grid.append(h('p', { class: 'empty' }, 'Nothing matches.')); io.unobserve(more); io.observe(more); };
   view.className = 'library';
-  view.replaceChildren(groupList(), pane);
+  view.replaceChildren(sidebar(), pane);
   cleanup = () => io.disconnect();
   filter();
 }

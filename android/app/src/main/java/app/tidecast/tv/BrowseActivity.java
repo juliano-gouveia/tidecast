@@ -17,14 +17,19 @@ public final class BrowseActivity extends Activity {
     static final String FAVS = "favs", RECENT = "recent";
     private String tab = Item.LIVE, group = "";
     private List<Item> items = new ArrayList<>(), shown = new ArrayList<>();
-    private final List<String> groups = new ArrayList<>();
+    private final List<String> allGroups = new ArrayList<>(), groups = new ArrayList<>(); // all, and those shown
+    private final Set<String> pins = new HashSet<>();
+    private final Map<String, String> origins = new HashMap<>(); // names of the sources a category comes from
     private final Map<String, Integer> counts = new HashMap<>();
     private Set<String> favs = new HashSet<>();
     private final Map<String, TextView> tabs = new LinkedHashMap<>();
     private RecyclerView groupList, itemList;
     private GridLayoutManager grid;
-    private EditText search;
-    private TextView note, from;
+    private EditText search, groupSearch;
+    private TextView note, from, organise;
+    private boolean moving;
+    private String held; // the category being moved
+    private final Runnable groupsSoon = this::showGroups;
     private boolean refreshing, loading;
     private Library preloaded;
     private long notBefore;
@@ -42,13 +47,7 @@ public final class BrowseActivity extends Activity {
         LinearLayout top = Ui.box(this, LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         tab(top, Item.LIVE, "Live"); tab(top, Item.MOVIES, "Movies"); tab(top, Item.SERIES, "Series"); tab(top, FAVS, "Favourites"); tab(top, RECENT, "Recent");
-        search = Ui.input(this, "Search", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        search.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int c, int d) { }
-            public void onTextChanged(CharSequence s, int a, int c, int d) { }
-            public void afterTextChanged(Editable e) { App.ui.removeCallbacks(filterSoon); App.ui.postDelayed(filterSoon, 250); }
-        });
+        search = Ui.search(this, "Search", filterSoon);
         LinearLayout.LayoutParams sp = Ui.lp(0, Ui.WRAP, 1);
         sp.leftMargin = sp.rightMargin = Ui.dp(this, 16);
         top.addView(from = Ui.button(this, "", v -> sources()));
@@ -64,7 +63,20 @@ public final class BrowseActivity extends Activity {
         groupList = new RecyclerView(this);
         groupList.setLayoutManager(new LinearLayoutManager(this));
         groupList.setAdapter(new Groups());
-        body.addView(groupList, Ui.lp(Ui.dp(this, 220), Ui.FILL, 0));
+        LinearLayout side1 = Ui.box(this, LinearLayout.VERTICAL), tools = Ui.box(this, LinearLayout.HORIZONTAL);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        groupSearch = Ui.search(this, "Find category", groupsSoon);
+        organise = Ui.button(this, "Reorganise", v -> organise(!moving));
+        organise.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        groupSearch.setTextSize(15); organise.setTextSize(15);
+        LinearLayout.LayoutParams gp = Ui.lp(0, Ui.WRAP, 1);
+        gp.rightMargin = Ui.dp(this, 4);
+        tools.addView(groupSearch, gp); tools.addView(organise);
+        LinearLayout.LayoutParams tp = Ui.lp(Ui.FILL, Ui.WRAP, 0);
+        tp.bottomMargin = Ui.dp(this, 6);
+        side1.addView(tools, tp);
+        side1.addView(groupList, Ui.lp(Ui.FILL, 0, 1));
+        body.addView(side1, Ui.lp(Ui.dp(this, 256), Ui.FILL, 0));
         FrameLayout right = new FrameLayout(this);
         itemList = new RecyclerView(this);
         itemList.setLayoutManager(grid = new GridLayoutManager(this, 1));
@@ -135,9 +147,28 @@ public final class BrowseActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Sources").setItems(names.toArray(new String[0]), (d, n) -> acts.get(n).run()).show();
     }
 
-    /** Hiding from the list itself: quicker than finding the category in settings. */
+    // ---- categories: pin, hide, search, reorganise ----
+    private boolean ordered() { return tab.equals(Item.LIVE) || tab.equals(Item.MOVIES) || tab.equals(Item.SERIES); }
+
+    private void groupMenu(View at, String g) {
+        if (g.isEmpty() || !ordered() || moving) return;
+        boolean pinned = pins.contains(g);
+        PopupMenu m = new PopupMenu(this, at);
+        m.getMenu().add(0, 1, 0, pinned ? "Unpin" : "Pin to top");
+        m.getMenu().add(0, 2, 1, "Hide");
+        m.setOnMenuItemClickListener(i -> { if (i.getItemId() == 1) pin(g, !pinned); else hideGroup(g); return true; });
+        m.show();
+    }
+    private void pin(String g, boolean on) {
+        List<String> saved = App.order(this, "pins.", tab);
+        saved.remove(g);
+        if (on) saved.add(0, g);
+        App.saveOrder(this, "pins.", tab, saved);
+        sortGroups();
+        showGroups();
+        focusGroup(groups.indexOf(g));
+    }
     private void hideGroup(String g) {
-        if (g.isEmpty() || !(tab.equals(Item.LIVE) || tab.equals(Item.MOVIES) || tab.equals(Item.SERIES))) return;
         String kind = tab;
         SettingsActivity.guard(this, () -> new AlertDialog.Builder(this).setMessage("Hide \"" + g + "\" for " + App.who.name + "? You can show it again in Settings, under the source's name.")
                 .setPositiveButton("Hide", (d, w) -> {
@@ -148,6 +179,62 @@ public final class BrowseActivity extends Activity {
                 }).setNegativeButton("Keep", null).show());
     }
 
+    /** Puts every category in this profile's order. */
+    private void sortGroups() {
+        pins.clear();
+        if (!ordered()) return;
+        for (String g : App.order(this, "pins.", tab)) if (counts.containsKey(g) && !g.isEmpty()) pins.add(g);
+        Map<String, Integer> at = new HashMap<>();
+        for (String g : pins) at.put(g, at.size() - 1_000_000);
+        for (String g : App.order(this, "order.", tab)) if (!at.containsKey(g)) at.put(g, at.size());
+        at.put("", Integer.MIN_VALUE);
+        Collections.sort(allGroups, (a, b) -> Integer.compare(at.containsKey(a) ? at.get(a) : Integer.MAX_VALUE, at.containsKey(b) ? at.get(b) : Integer.MAX_VALUE));
+    }
+    /** Shows the categories that match the search, by their own name or their source's. */
+    private void showGroups() {
+        String[] words = plain(groupSearch.getText().toString()).trim().split("\\s+");
+        groups.clear();
+        for (String g : allGroups) {
+            String n = plain(g + " " + (origins.containsKey(g) ? origins.get(g) : ""));
+            boolean ok = true;
+            for (String w : words) ok &= n.contains(w);
+            if (ok || g.isEmpty()) groups.add(g);
+        }
+        groupList.getAdapter().notifyDataSetChanged();
+    }
+
+    private void organise(boolean on) {
+        if (on && (!ordered() || loading)) return;
+        moving = on; held = null;
+        groupSearch.setText("");
+        App.ui.removeCallbacks(groupsSoon);
+        organise.setText(on ? "Done" : "Reorganise");
+        showGroups();
+        if (on) {
+            Toast.makeText(this, "Press OK on a category, move it with Up and Down, then press OK again.", Toast.LENGTH_LONG).show();
+            focusGroup(Math.min(1, groups.size() - 1));
+        } else organise.requestFocus();
+    }
+    /** Moves the held category one place. Pinned ones stay together at the top. */
+    private void move(int by) {
+        int at = groups.indexOf(held), to = at + by;
+        if (at < 1 || to < 1 || to >= groups.size() || pins.contains(held) != pins.contains(groups.get(to))) return;
+        Collections.swap(groups, at, to);
+        groupList.getAdapter().notifyItemMoved(at, to);
+        groupList.scrollToPosition(to);
+        allGroups.clear(); allGroups.addAll(groups);
+        saveGroups();
+    }
+    /** Categories this source does not have keep their place for the sources that do. */
+    private void saveGroups() {
+        List<String> top = new ArrayList<>(), rest = new ArrayList<>();
+        for (String g : allGroups) if (!g.isEmpty()) (pins.contains(g) ? top : rest).add(g);
+        for (String g : App.order(this, "pins.", tab)) if (!counts.containsKey(g)) top.add(g);
+        for (String g : App.order(this, "order.", tab)) if (!counts.containsKey(g)) rest.add(g);
+        App.saveOrder(this, "pins.", tab, top);
+        App.saveOrder(this, "order.", tab, rest);
+    }
+
     private void tab(LinearLayout top, String key, String label) {
         TextView t = Ui.button(this, label, v -> open(key));
         tabs.put(key, t);
@@ -155,7 +242,10 @@ public final class BrowseActivity extends Activity {
     }
 
     private void open(String name) {
+        if (moving) organise(false);
         tab = name; group = "";
+        groupSearch.setText("");
+        organise.setVisibility(ordered() ? View.VISIBLE : View.INVISIBLE);
         for (Map.Entry<String, TextView> e : tabs.entrySet()) e.getValue().setSelected(e.getKey().equals(name));
         favs = App.favourites(this);
         search.setText("");
@@ -198,7 +288,7 @@ public final class BrowseActivity extends Activity {
         if (every > 0 && now - App.library.freshAt() > every && now > notBefore) refresh(false);
     }
     private void refresh(boolean manual) {
-        if (refreshing) return;
+        if (refreshing || moving) return;
         refreshing = true;
         from.setText("Refreshing…");
         Library p = App.library;
@@ -215,7 +305,7 @@ public final class BrowseActivity extends Activity {
                 return;
             }
             if (manual) Toast.makeText(this, "Lists are up to date.", Toast.LENGTH_SHORT).show();
-            if (!at.equals(tab)) return;
+            if (!at.equals(tab) || moving) return;
             if (saved) { if (manual) open(at); } else swap(list);
         });
     }
@@ -241,15 +331,21 @@ public final class BrowseActivity extends Activity {
     @Override protected void onPause() { super.onPause(); App.ui.removeCallbacks(clock); Updater.paused(this); }
 
     private void rebuild() {
-        groups.clear(); counts.clear();
-        groups.add("");
+        allGroups.clear(); counts.clear(); origins.clear();
+        allGroups.add("");
+        boolean merged = App.library.merged();
         for (Item i : items) {
             Integer n = counts.get(i.group);
-            if (n == null) groups.add(i.group);
+            if (n == null) allGroups.add(i.group);
+            if (merged) {
+                String s = App.library.sourceName(i), had = origins.get(i.group);
+                if (had == null) origins.put(i.group, s); else if (!had.contains(s)) origins.put(i.group, had + " " + s);
+            }
             counts.put(i.group, n == null ? 1 : n + 1);
         }
         counts.put("", items.size());
-        groupList.getAdapter().notifyDataSetChanged();
+        sortGroups();
+        showGroups();
         groupList.scrollToPosition(0);
         filter();
     }
@@ -319,22 +415,56 @@ public final class BrowseActivity extends Activity {
         }
         return super.onKeyDown(code, e);
     }
-    private void focusGroups() {
-        int at = Math.max(0, groups.indexOf(group));
+    private void focusGroups() { focusGroup(Math.max(0, groups.indexOf(group))); }
+    private void focusGroup(int at) {
         groupList.scrollToPosition(at);
         groupList.post(() -> { RecyclerView.ViewHolder h = groupList.findViewHolderForAdapterPosition(at); if (h != null) h.itemView.requestFocus(); });
+    }
+
+    /** While reorganising, the remote moves the held category instead of the highlight. */
+    private boolean organiseKey(KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
+            if (!down || e.getRepeatCount() > 0) return true;
+            int at = groupList.getChildAdapterPosition(groupList.getFocusedChild());
+            if (at < 1) return true;
+            held = held == null ? groups.get(at) : null;
+            groupList.getAdapter().notifyItemChanged(at, "held");
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
+        if (held == null || (k != KeyEvent.KEYCODE_DPAD_UP && k != KeyEvent.KEYCODE_DPAD_DOWN)) return false;
+        if (down) move(k == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
+        return true;
     }
 
     /** Android moves focus to whatever is nearest, which can jump between areas. Keep it predictable. */
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         View at = getCurrentFocus();
+        if (moving && groupList.hasFocus() && organiseKey(e)) return true;
         if (e.getAction() == KeyEvent.ACTION_DOWN && at != null && itemList != null) {
             boolean inItems = itemList.hasFocus(), inGroups = groupList.hasFocus();
             if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT && inItems) {
                 View next = at.focusSearch(View.FOCUS_RIGHT);
                 if (next == null || itemList.findContainingItemView(next) == null) return true;
+            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT && inItems) {
+                View next = at.focusSearch(View.FOCUS_LEFT);
+                if (next == null || itemList.findContainingItemView(next) == null) { focusGroups(); return true; }
+            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT && at == groupSearch && groupSearch.getSelectionEnd() == groupSearch.length() && organise.getVisibility() == View.VISIBLE) {
+                organise.requestFocus();
+                return true;
+            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT && at == organise) {
+                groupSearch.requestFocus();
+                return true;
             } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT && inGroups) {
                 if (itemList.getChildCount() > 0) itemList.getChildAt(0).requestFocus();
+                return true;
+            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP && inGroups && groupList.getChildAdapterPosition(groupList.getFocusedChild()) == 0) {
+                groupSearch.requestFocus();
+                return true;
+            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP && (at == groupSearch || at == organise)) {
+                tabs.get(tab).requestFocus();
                 return true;
             } else if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN && !inItems && !inGroups) {
                 focusGroups();
@@ -345,9 +475,10 @@ public final class BrowseActivity extends Activity {
     }
     @Override public void onBackPressed() {
         // Back walks outward: list, then categories, then tabs, then leave.
-        if (itemList.hasFocus() && groupList.getChildCount() > 0) {
+        if (moving) organise(false);
+        else if (itemList.hasFocus() && groupList.getChildCount() > 0) {
             focusGroups();
-        } else if (groupList.hasFocus() || search.hasFocus()) tabs.get(tab).requestFocus();
+        } else if (groupList.hasFocus() || search.hasFocus() || groupSearch.hasFocus() || organise.hasFocus()) tabs.get(tab).requestFocus();
         else moveTaskToBack(true);
     }
 
@@ -364,10 +495,10 @@ public final class BrowseActivity extends Activity {
             v.setMaxLines(2); v.setEllipsize(TextUtils.TruncateAt.END);
             Holder h = new Holder(v);
             h.name = v;
-            v.setOnLongClickListener(x -> { int at = h.getBindingAdapterPosition(); if (at >= 0) hideGroup(groups.get(at)); return true; });
+            v.setOnLongClickListener(x -> { int at = h.getBindingAdapterPosition(); if (at >= 0) groupMenu(v, groups.get(at)); return true; });
             v.setOnClickListener(x -> {
                 int at = h.getBindingAdapterPosition();
-                if (at < 0) return;
+                if (at < 0 || moving) return;
                 group = groups.get(at);
                 for (int i = 0; i < groupList.getChildCount(); i++) groupList.getChildAt(i).setSelected(groupList.getChildAt(i) == v);
                 filter();
@@ -376,7 +507,7 @@ public final class BrowseActivity extends Activity {
         }
         @Override public void onBindViewHolder(@NonNull Holder h, int i) {
             String g = groups.get(i);
-            h.name.setText((g.isEmpty() ? "Everything" : g) + (loading ? "" : "  " + counts.get(g)));
+            h.name.setText((g.isEmpty() ? "Everything" : (g.equals(held) ? "↕  " : pins.contains(g) ? "📌 " : "") + g) + (loading ? "" : "  " + counts.get(g)));
             h.itemView.setSelected(g.equals(group));
         }
     }

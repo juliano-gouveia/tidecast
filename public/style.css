@@ -32,9 +32,11 @@ nav{display:flex;gap:4px;flex:1}
 nav button{padding:8px 14px;border-radius:8px;color:var(--dim)}nav button:hover{color:var(--text)}nav [data-on]{background:var(--raise);color:var(--text);font-weight:600}
 #search{width:220px}
 #view{min-height:0}
-#view.live{display:grid;grid-template-columns:210px minmax(240px,340px) minmax(0,1fr)}
-#view.library{display:grid;grid-template-columns:210px minmax(0,1fr)}
-.groups{overflow:auto;padding:10px;border-right:1px solid var(--line)}
+#view.live{display:grid;grid-template-columns:250px minmax(240px,340px) minmax(0,1fr)}
+#view.library{display:grid;grid-template-columns:250px minmax(0,1fr)}
+.side{display:flex;flex-direction:column;min-height:0;min-width:0;border-right:1px solid var(--line)}.side-tools{display:flex;gap:4px;padding:10px 10px 0}.side-tools input{flex:1;width:0}.side-tools .quiet{padding:8px}
+.groups{overflow:auto;padding:10px;flex:1;min-height:0}.groups [draggable]{cursor:grab}
+.menu{position:fixed;z-index:5;display:grid;min-width:160px;padding:6px;background:var(--raise);border:1px solid var(--line);border-radius:10px}.menu button{text-align:left;padding:9px 12px;border-radius:6px}.menu button:hover,.menu button:focus{background:var(--accent);color:var(--ink)}
 .groups button{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:9px 10px;border-radius:8px;color:var(--dim)}
 .groups button:hover{color:var(--text)}.groups [data-on]{background:var(--raise);color:var(--text)}
 .groups span{overflow-wrap:anywhere}.groups small{font-variant-numeric:tabular-nums}
@@ -77,7 +79,7 @@ dialog::backdrop{background:#050b0bcc}
  header{flex-wrap:wrap;gap:8px 12px}nav{order:3;flex-basis:100%;overflow:auto}#search{flex:1;width:auto}
  #view.live{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}
  #view.library{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
- .groups{display:flex;border:0;padding:8px}.groups button{width:auto;flex:none}
+ .side{border:0}.groups{display:flex;padding:8px}.groups button{width:auto;flex:none}
  .watch{order:-1;padding:0 0 8px;max-height:52vh}.stage{border-radius:0;max-height:34vh}.now{padding:0 14px}
  .about{flex-direction:column}.about .poster{width:120px}
 }

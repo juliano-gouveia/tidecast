@@ -66,6 +66,9 @@ public final class SettingsActivity extends Activity {
         row("Add a source", "", () -> startActivity(new Intent(this, SourceActivity.class)));
         toggle("Merge sources into one list", who.merge, on -> who.merge = on);
 
+        row("Put categories back in the source's order", "", () -> new AlertDialog.Builder(this).setMessage("Remove all pins and your own order of categories?")
+                .setPositiveButton("Remove", (d, w) -> { App.clearOrder(this, who); App.changed = true; Updater.say(this, "Done."); }).setNegativeButton("Keep", null).show());
+
         head("Watching");
         toggle("Recently watched", who.recent, on -> who.recent = on);
         row("Clear recently watched", "", () -> new AlertDialog.Builder(this).setMessage("Clear the recently watched list of " + who.name + "?")
@@ -96,6 +99,10 @@ public final class SettingsActivity extends Activity {
             toggle("Ask for the code to change its settings and sources", who.askSettings, on -> who.askSettings = on);
             row("Remove the code", "", () -> Pin.guard(this, who, "Enter the current code", () -> { who.setCode(null); keep(); }));
         }
+        if (android.os.Build.MANUFACTURER.equalsIgnoreCase("Amazon")) row("Lock all of Tidecast with the Fire TV PIN", "", () ->
+                new AlertDialog.Builder(this).setMessage("Fire TV can ask for its own PIN before any app opens. In the Fire TV settings, choose Preferences, then Parental Controls, and turn on PIN protection for app launches.\n\nIt covers every app. Tidecast cannot use that PIN for its own profiles, so those have a Tidecast code.")
+                        .setPositiveButton("Open Fire TV settings", (d, w) -> { try { startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); } catch (ActivityNotFoundException e) { Updater.say(this, "Open the settings from the Home screen."); } })
+                        .setNegativeButton("Close", null).show());
         toggle("Open this profile without asking who is watching", who.auto, on -> who.auto = on);
         row("Delete this profile", "", () -> Pin.guard(this, who, "Code for " + who.name, () -> LoginActivity.delete(this, who, () -> {
             startActivity(new Intent(this, LoginActivity.class).putExtra(LoginActivity.SWITCH, true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));

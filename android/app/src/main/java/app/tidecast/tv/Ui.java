@@ -75,6 +75,19 @@ final class Ui {
             return true;
         });
     }
+    /** A search field that can be passed over with the remote: the keyboard opens on OK, not on focus. */
+    static EditText search(Context c, String hint, Runnable changed) {
+        EditText e = input(c, hint, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        e.setShowSoftInputOnFocus(false);
+        e.setOnClickListener(v -> ((InputMethodManager) c.getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(e, 0));
+        e.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int x, int y, int z) { }
+            public void onTextChanged(CharSequence s, int x, int y, int z) { }
+            public void afterTextChanged(Editable s) { App.ui.removeCallbacks(changed); App.ui.postDelayed(changed, 250); }
+        });
+        return e;
+    }
     interface Answer { void got(String text); }
     static void ask(Activity a, String title, String now, Answer got) {
         EditText e = input(a, title, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);

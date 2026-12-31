@@ -1,0 +1,20 @@
+Tidecast
+Copyright (C) 2026 juliano-gouveia
+Original project: https://github.com/juliano-gouveia/tidecast
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License, version 3, in the file LICENSE.
+It comes with no warranty.
+
+Additional terms under section 7 of that license:
+
+1. Credit (7b). Every copy and every modified version must keep this notice,
+   and must show "Based on Tidecast by juliano-gouveia" with a link to the
+   original project in its documentation and wherever the program shows legal
+   notices or information about itself.
+2. Origin (7c). You may not claim that you wrote the original program. Modified
+   versions must be clearly marked as different from the original.
+3. Name and logo (7e). The license gives no right to use the name "Tidecast" or
+   its logo for your own version, other than for the credit above.
+
+Versions up to and including 2.0 were published under the MIT License.

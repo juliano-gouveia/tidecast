@@ -55,6 +55,12 @@ public final class BrowseActivity extends Activity implements Rows.Host {
         FrameLayout.LayoutParams wp = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP);
         wp.leftMargin = Ui.dp(this, 36); wp.topMargin = Ui.dp(this, 28);
         page.addView(where, wp);
+        ImageView badge = Ui.badge(this);
+        if (badge != null) {
+            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(Ui.dp(this, 60), Ui.dp(this, 60), Gravity.TOP | Gravity.RIGHT);
+            bp.topMargin = Ui.dp(this, 26); bp.rightMargin = Ui.dp(this, 48);
+            page.addView(badge, bp);
+        }
         page.addView(menu = new SideMenu(this), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
         setContentView(page);
         show(App.who.start);
@@ -260,7 +266,7 @@ public final class BrowseActivity extends Activity implements Rows.Host {
             for (String g : order(kind, all)) {
                 if (home && ++n > 4) break;
                 String title =  Names.tidy(g);
-                Rows.Row row = Rows.Row.of(kind + "/" + g, title, all.get(g)).to(kind, g);
+                Rows.Row row = Rows.Row.of(kind + "/" + g, title, all.get(g));
                 add(out, home && n == 1 ? row.wide() : row);
             }
         }
@@ -365,18 +371,21 @@ public final class BrowseActivity extends Activity implements Rows.Host {
     // ---- what the rows and the grid ask for ----
     @Override public void highlight(Rows.Row r, Item i) { if (group == null && !tab.equals(SEARCH)) stage.show(i); }
     @Override public void open(Rows.Row r, Item i) {
-        if (i.live()) { channel(r.all, i); return; }
+        if (i.live()) { channel(i); return; }
         if (r.key.equals(CONTINUE) && i.kind.equals(Item.MOVIES)) { stage.quiet(); App.series = null; App.queue = Collections.singletonList(i); App.index = 0; PlayerActivity.start(this, App.position(this, i)); return; }
         details(i);
     }
     @Override public void hold(Rows.Row r, Item i) { star(i); rows.star(i, App.favourites(this)); }
-    @Override public void all(String kind, String group) { browse(kind, group); }
-    void choose(List<Item> shown, int at) { Item i = shown.get(at); if (i.live()) channel(shown, i); else details(i); }
+    void choose(List<Item> shown, int at) { Item i = shown.get(at); if (i.live()) channel(i); else details(i); }
     private void details(Item i) { App.title = i; startActivity(new Intent(this, DetailsActivity.class)); }
-    private void channel(List<Item> all, Item i) {
+    /** Up and Down in the player stay in the channel's own category, also when it was opened from another row or a search. */
+    private void channel(Item i) {
         App.series = null;
-        App.queue = new ArrayList<>();
-        for (Item x : all) { if (x == i) App.index = App.queue.size(); if (x.live()) App.queue.add(x); }
+        List<Item> all = App.library.peek(Item.LIVE);
+        App.queue = all == null ? new ArrayList<>() : in(all, i.group);
+        App.index = -1;
+        for (int n = 0; n < App.queue.size() && App.index < 0; n++) if (App.queue.get(n).full().equals(i.full())) App.index = n;
+        if (App.index < 0) { App.queue.add(0, i); App.index = 0; } // a heading that was kept as a favourite
         stage.hand(i);
         PlayerActivity.start(this, 0);
     }

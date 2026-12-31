@@ -269,6 +269,7 @@ public final class PlayerActivity extends Activity {
         });
     }
 
+    /** Down is the next channel in the list, Up the one before. Past either end it goes round. */
     private void step(int by) {
         int n = App.queue.size();
         App.index = (App.index + by + n) % n;
@@ -278,7 +279,7 @@ public final class PlayerActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
         if (live && item != null) {
-            int by = k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_CHANNEL_DOWN ? -1 : 0;
+            int by = k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN ? -1 : 0;
             boolean ok = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER;
             boolean pause = k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || k == KeyEvent.KEYCODE_MEDIA_PLAY || k == KeyEvent.KEYCODE_MEDIA_PAUSE;
             if (by != 0 || ok || pause || k == KeyEvent.KEYCODE_MENU) {

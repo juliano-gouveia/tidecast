@@ -161,7 +161,7 @@ final class Pin {
                 else { paint.setStyle(Paint.Style.FILL); paint.setColor(Ui.TEXT); c.drawCircle(x + slot / 2, 58 * u, 5 * u, paint); }
             }
             hint(c, 1, show ? "Hide PIN" : "Show PIN", side, 97 * u);
-            paint.setStyle(Paint.Style.FILL); paint.setColor(back == null ? Ui.RAISE : 0x2EFFFFFF); c.drawCircle(mid, cy, 82 * u, paint);
+            paint.setStyle(Paint.Style.FILL); paint.setColor(back == null ? Ui.RAISE : Ui.wheel()); c.drawCircle(mid, cy, 82 * u, paint);
             if (lit > 0) { paint.setColor(Ui.ACCENT); c.drawArc(mid - 82 * u, cy - 82 * u, mid + 82 * u, cy + 82 * u, lit * 90 - 225, 90, true, paint); }
             paint.setColor(lit == 0 ? Ui.ACCENT : back == null ? Ui.PANEL : 0x66000000); c.drawCircle(mid, cy, 38 * u, paint);
             float r = 60 * u;

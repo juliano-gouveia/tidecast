@@ -6,10 +6,12 @@ android {
     namespace = 'app.tidecast.tv'
     compileSdk = 36
     buildToolsVersion = '36.0.0'
-    defaultConfig { applicationId = 'app.tidecast.tv'; minSdk = 23; targetSdk = 34; versionCode = (findProperty('code') ?: 9) as int; versionName = findProperty('ver') ?: '2.0' }
+    defaultConfig { applicationId = 'app.tidecast.tv'; minSdk = 23; targetSdk = 34; versionCode = (findProperty('code') ?: 10) as int; versionName = findProperty('ver') ?: '2.1' }
     signingConfigs { own { if (keyFile.exists()) { storeFile = rootProject.file('tidecast.jks'); storePassword = keys.password; keyAlias = 'tidecast'; keyPassword = keys.password } } }
     buildTypes { release { minifyEnabled = false; if (keyFile.exists()) signingConfig = signingConfigs.own } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    // Pictures that are not ours to publish, for a build on your own device: gradlew assembleRelease -Pmine
+    if (providers.gradleProperty('mine').isPresent()) sourceSets.getByName('main').assets.directories.add(rootProject.file('private').path)
     lint { checkReleaseBuilds = false }
 }
 dependencies {

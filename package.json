@@ -1,8 +1,8 @@
 {
   "name": "tidecast",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "type": "module",
   "description": "A personal IPTV player. Bring your own playlist or provider login.",
   "scripts": {

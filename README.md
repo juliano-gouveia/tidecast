@@ -22,7 +22,7 @@ The pictures show the TV app with made-up titles and artwork from the test provi
 - Profiles, each with its own sources, favourites, history and settings
 - Parental codes: ask for 4 digits to open a profile, to change its settings, or both
 - Several sources at once: switch between them or merge them into one list
-- Colour themes, including true black and high contrast, and Glass on TV
+- Colour themes, including true black and high contrast, and glass in several colours on TV
 - Hide categories you do not want, per profile and per source
 - Pin categories to the top, put them in your own order, and find them by name or by source
 - Programme guide, resume where you stopped, next episode plays by itself
@@ -51,7 +51,7 @@ Needs Android 6 or newer. Fire TV models that run Vega OS cannot install Android
 
 Press Left at the start of a row, or Back, for the menu. Its "Categories" entry lists the categories of the section you are in. Hold OK on a category (right-click in the list on a computer) to pin it to the top or hide it. Hidden ones come back in Settings, under the source's name. To change the order, press the up and down arrows next to the category search, press OK on a category, move it with Up and Down, and press OK again. On a computer, drag them. For a child's profile, set a code and turn on "Ask for the code to change its settings and sources", otherwise hidden categories can be shown again.
 
-**Remote:** Up and Down change channel. OK shows the guide. Hold OK, or press Menu, to add something to My List. Back opens the menu, then goes Home, then out. Play/Pause pauses live TV and then returns to live.
+**Remote:** Down plays the next channel of the same category and Up the one before. After the last comes the first. OK shows the guide. Hold OK, or press Menu, to add something to My List. Back opens the menu, then goes Home, then out. Play/Pause pauses live TV and then returns to live.
 
 ## Computer
 
@@ -80,4 +80,6 @@ Codes are stored as salted hashes. They keep children out, but on a computer som
 
 ## Licence
 
-[MIT](LICENSE). Tidecast uses [hls.js](https://github.com/video-dev/hls.js), [mpegts.js](https://github.com/xqq/mpegts.js) and [AndroidX Media3](https://github.com/androidx/media) and Leanback (Apache 2.0), and [Glide](https://github.com/bumptech/glide) (BSD, MIT and Apache 2.0).
+Copyright (C) 2026 juliano-gouveia. [GPL v3](LICENSE) with the [additional terms in NOTICE](NOTICE): you may use, change and share Tidecast, but you must credit this project with a link, publish your source code under the same licence, and give your version its own name and logo.
+
+Tidecast uses [hls.js](https://github.com/video-dev/hls.js), [mpegts.js](https://github.com/xqq/mpegts.js) and [AndroidX Media3](https://github.com/androidx/media) and Leanback (Apache 2.0), and [Glide](https://github.com/bumptech/glide) (BSD, MIT and Apache 2.0).

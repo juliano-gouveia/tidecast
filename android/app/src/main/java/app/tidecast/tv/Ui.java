@@ -10,24 +10,36 @@ import android.util.TypedValue;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 
 /** Colours and small view builders, sized for reading from a sofa. */
 final class Ui {
     static int BG, PANEL, RAISE, TEXT, DIM, ACCENT, INK;
 
     static final class Theme {
-        final String id, name; final int style; final int[] colors;
-        Theme(String id, String name, int style, int... colors) { this.id = id; this.name = name; this.style = style; this.colors = colors; }
+        final String id, name; final int style, tint; final int[] colors;
+        Theme(String id, String name, int style, int... colors) { this(id, name, style, 0, colors); }
+        private Theme(String id, String name, int style, int tint, int[] colors) { this.id = id; this.name = name; this.style = style; this.tint = tint; this.colors = colors; }
+        /** Dark glass of one colour. Everything else follows from that colour. */
+        static Theme glass(String id, String name, int tint) {
+            int bg = mix(0xFF08080B, tint, 0.07f);
+            return new Theme(id, name, R.style.App_Glass, tint, new int[]{bg, mix(bg, tint, 0.18f), mix(bg, tint, 0.4f), WHITE, 0xFFD2D2D6, WHITE, bg});
+        }
     }
+    private static final int WHITE = 0xFFFFFFFF, RED = 0xFFE3001B;
     /** Background, panel, raised, text, dim text, accent, text on accent. The first is the default: true black survives any TV setting. */
     static final Theme[] THEMES = {
-        new Theme("black", "Black", R.style.App_Black, 0xFF000000, 0xFF141414, 0xFF2A2A2A, 0xFFFFFFFF, 0xFFBDBDBD, 0xFFFF8A5C, 0xFF1B120D),
-        new Theme("glass", "Glass", R.style.App_Glass, 0xFF0A0E16, 0xFF1C2431, 0xFF3A4658, 0xFFFFFFFF, 0xFFD3DCE8, 0xFFA9DBFF, 0xFF07131F),
-        new Theme("tide", "Tide", R.style.App_Tide, 0xFF10201F, 0xFF172B29, 0xFF213A37, 0xFFF1ECE1, 0xFFA9BBB4, 0xFFFF8A5C, 0xFF1B120D),
-        new Theme("midnight", "Midnight", R.style.App_Midnight, 0xFF050A1C, 0xFF101A38, 0xFF1D2B57, 0xFFF2F5FF, 0xFFAEBBDD, 0xFF6FA8FF, 0xFF04102A),
-        new Theme("red", "Red", R.style.App_Red, 0xFF100305, 0xFF24090E, 0xFF3D1219, 0xFFFFF2F2, 0xFFD6AEB2, 0xFFFF5A67, 0xFF240307),
-        new Theme("purple", "Purple", R.style.App_Purple, 0xFF0B0616, 0xFF1B1030, 0xFF2E1D4E, 0xFFF7F2FF, 0xFFC0B0DC, 0xFFB78BFF, 0xFF180730),
-        new Theme("contrast", "High contrast", R.style.App_Contrast, 0xFF000000, 0xFF1C1C1C, 0xFF3D3D3D, 0xFFFFFFFF, 0xFFE6E6E6, 0xFFFFE100, 0xFF000000),
+        new Theme("black", "Black", R.style.App_Black, 0xFF000000, 0xFF141414, 0xFF2A2A2A, WHITE, 0xFFBDBDBD, WHITE, 0xFF000000),
+        new Theme("glass", "Clear glass", R.style.App_Glass, WHITE, new int[]{0xFF0A0E16, 0xFF1C2431, 0xFF3A4658, WHITE, 0xFFD3DCE8, 0xFFA9DBFF, 0xFF07131F}),
+        Theme.glass("red", "Red glass", RED),
+        Theme.glass("midnight", "Blue glass", 0xFF2F7BFF),
+        Theme.glass("tide", "Green glass", 0xFF12A56B),
+        Theme.glass("purple", "Purple glass", 0xFF8A4DFF),
+        Theme.glass("gold", "Gold glass", 0xFFCF8D12),
+        new Theme("contrast", "High contrast", R.style.App_Contrast, 0xFF000000, 0xFF1C1C1C, 0xFF3D3D3D, WHITE, 0xFFE6E6E6, 0xFFFFE100, 0xFF000000),
     };
     static Theme theme;
     static { use(THEMES[0]); }
@@ -36,14 +48,67 @@ final class Ui {
     static void dress(Activity a) {
         String id = App.prefs(a).getString("theme", "");
         Theme t = THEMES[0];
-        for (Theme x : THEMES) if (x.id.equals(id)) t = x;
+        for (Theme x : themes(a)) if (x.id.equals(id)) t = x;
         use(t);
         a.setTheme(t.style);
         if (glass()) a.getWindow().setBackgroundDrawable(new Pane(a, 0xA0, false));
     }
 
-    // ---- the glass theme ----
-    static boolean glass() { return theme.id.equals("glass"); }
+    private static List<Theme> all;
+    /**
+     * The themes of this device. A build of your own can bring a badge, a picture in android/private: it becomes a red
+     * glass theme with the name of the file. It is kept on the device, so published updates do not take it away.
+     */
+    static List<Theme> themes(Context c) {
+        if (all != null) return all;
+        List<Theme> l = new ArrayList<>(Arrays.asList(THEMES));
+        try {
+            for (String n : c.getAssets().list("")) if (n.endsWith(".png"))
+                try (java.io.InputStream in = c.getAssets().open(n); java.io.OutputStream out = new java.io.FileOutputStream(new java.io.File(c.getFilesDir(), n))) {
+                    byte[] b = new byte[16384];
+                    for (int k; (k = in.read(b)) > 0; ) out.write(b, 0, k);
+                }
+        } catch (java.io.IOException ignored) { }
+        String[] own = c.getFilesDir().list((d, n) -> n.endsWith(".png"));
+        if (own != null) for (String n : own) {
+            String id = n.substring(0, n.length() - 4);
+            if (!id.isEmpty()) l.add(2, Theme.glass(id, id.substring(0, 1).toUpperCase(Locale.ROOT) + id.substring(1), RED));
+        }
+        return all = l;
+    }
+    /** The badge of a theme of your own, or null. */
+    static ImageView badge(Context c) {
+        Bitmap b = BitmapFactory.decodeFile(new java.io.File(c.getFilesDir(), theme.id + ".png").getPath());
+        if (b == null) return null;
+        b.setHasMipMap(true); // smooth edges when drawn small
+        ImageView v = new ImageView(c);
+        v.setImageBitmap(b);
+        return v;
+    }
+
+    // ---- the glass themes ----
+    static boolean glass() { return theme.tint != 0; }
+    private static boolean coloured() { return glass() && theme.tint != WHITE; }
+    static int mix(int a, int b, float f) {
+        return Color.rgb(Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * f), Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * f), Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * f));
+    }
+    /** Coloured glass lets only its own colour through, so white behind it turns to that colour and never to a pastel. */
+    static ColorFilter filter() {
+        if (!coloured()) return null;
+        ColorMatrix m = new ColorMatrix(), k = new ColorMatrix();
+        m.setSaturation(0.3f);
+        float r = Color.red(theme.tint) / 255f, g = Color.green(theme.tint) / 255f, b = Color.blue(theme.tint) / 255f;
+        float gain = Math.min(1.7f, 0.3f / (0.21f * r * r + 0.72f * g * g + 0.07f * b * b)); // as bright as white text on it allows
+        k.setScale(r * gain, g * gain, b * gain, 1);
+        m.postConcat(k);
+        return new ColorMatrixColorFilter(m);
+    }
+    /** Darkens what is behind a pane, for reading. */
+    static int tint(int dark) { return coloured() ? alpha(mix(BG, theme.tint, 0.1f), dark * 3 / 4) : alpha(BG, dark); }
+    /** The same over a running channel, which cannot be filtered. */
+    static int tintLive() { return coloured() ? alpha(mix(BG, theme.tint, 0.42f), 0xBC) : alpha(BG, 0x8C); }
+    static int shine() { return coloured() ? alpha(theme.tint, 0x38) : 0x3DFFFFFF; }
+    static int wheel() { return coloured() ? mix(BG, theme.tint, 0.55f) : 0x2EFFFFFF; }
     /** The last artwork on screen, blurred. In the glass theme it shines through every screen. */
     static Bitmap light;
     private static Bitmap light() {
@@ -58,16 +123,17 @@ final class Ui {
             p.setShader(new RadialGradient(at[i][0], at[i][1], at[i][2], colors[i], alpha(colors[i], 0), Shader.TileMode.CLAMP));
             c.drawRect(0, 0, 96, 54, p);
         }
-        return light = b;
+        return b;
     }
     /** A pane of frosted glass over the last artwork: darkened for reading, with a sheen and a bright edge. */
     static final class Pane extends Drawable {
         private final int dark, screenW, screenH; private final boolean right;
         private final Bitmap b = light();
-        private final Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        private final Paint p = new Paint(), seen = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         /** Right: the pane lies at the right edge of the screen, and shows that part of the picture. */
         Pane(Context c, int dark, boolean right) {
             this.dark = dark; this.right = right;
+            seen.setColorFilter(filter());
             screenW = c.getResources().getDisplayMetrics().widthPixels; screenH = c.getResources().getDisplayMetrics().heightPixels;
         }
         @Override public void draw(Canvas c) {
@@ -75,10 +141,10 @@ final class Ui {
             int x = right ? r.right - screenW : r.left;
             c.save();
             c.clipRect(r);
-            c.drawBitmap(b, null, new Rect(x, r.top, x + screenW, r.top + Math.max(screenH, r.height())), p);
-            c.drawColor(alpha(BG, dark));
+            c.drawBitmap(b, null, new Rect(x, r.top, x + screenW, r.top + Math.max(screenH, r.height())), seen);
+            c.drawColor(tint(dark));
             if (right) {
-                p.setShader(new LinearGradient(r.left, r.top, r.right, r.bottom, 0x3DFFFFFF, 0x0AFFFFFF, Shader.TileMode.CLAMP));
+                p.setShader(new LinearGradient(r.left, r.top, r.right, r.bottom, shine(), alpha(shine(), 0x0A), Shader.TileMode.CLAMP));
                 c.drawRect(r, p);
                 p.setShader(null); p.setColor(0x80FFFFFF);
                 c.drawRect(r.left, r.top, r.left + 2, r.bottom, p);
@@ -92,8 +158,11 @@ final class Ui {
     }
     /** A small piece of clear glass: light from the top left, a fine edge. */
     static Drawable sheen(Context c, boolean lit) {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, lit ? new int[]{0xB3FFFFFF, 0x59FFFFFF} : new int[]{0x47FFFFFF, 0x14FFFFFF});
-        g.setStroke(Math.max(1, dp(c, lit ? 1.5f : 0.75f)), lit ? 0xF2FFFFFF : 0x59FFFFFF);
+        int t = theme.tint;
+        int[] colors = coloured() ? lit ? new int[]{alpha(mix(BG, t, 0.85f), 0xE0), alpha(mix(BG, t, 0.45f), 0xD0)} : new int[]{alpha(mix(BG, t, 0.5f), 0x94), alpha(mix(BG, t, 0.2f), 0x8C)}
+                : lit ? new int[]{0xB3FFFFFF, 0x59FFFFFF} : new int[]{0x47FFFFFF, 0x14FFFFFF};
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
+        g.setStroke(Math.max(1, dp(c, lit ? 1.5f : 0.75f)), lit ? 0xF2FFFFFF : coloured() ? alpha(t, 0x99) : 0x59FFFFFF);
         return g;
     }
 
@@ -103,7 +172,7 @@ final class Ui {
 
     /** What is highlighted lies in a band of light that fades out to the right, with a bright edge. No boxes. */
     static Drawable band(Context c) {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{alpha(TEXT, 0x4A), alpha(TEXT, 0x22), alpha(TEXT, 0)});
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, coloured() ? new int[]{alpha(theme.tint, 0x9C), alpha(theme.tint, 0x48), alpha(theme.tint, 0)} : new int[]{alpha(TEXT, 0x4A), alpha(TEXT, 0x22), alpha(TEXT, 0)});
         LayerDrawable d = new LayerDrawable(new Drawable[]{g, new ColorDrawable(ACCENT)});
         d.setLayerGravity(1, Gravity.LEFT | Gravity.FILL_VERTICAL);
         d.setLayerWidth(1, dp(c, 3));

@@ -12,33 +12,26 @@ import java.util.*;
 /** Rows of cards. The highlighted row is always the top one, at the foot of the screen. */
 @SuppressLint({"ViewConstructor", "RestrictedApi"})
 final class Rows extends VerticalGridView {
-    static final int LIMIT = 40, SIDE = 56;
+    static final int SIDE = 56;
 
     static final class Row {
         final String key, title;
-        List<Item> items = Collections.emptyList();
-        List<Item> all = items; // a row with a "See all" holds only the first ones
-        String kind, group; // where "See all" leads, or null
+        final List<Item> items; // all of them: cards are only made for what is on screen
+        final int mark; // changes when the list does
         boolean wide; // large pictures instead of posters
-        Row(String key, String title) { this.key = key; this.title = title; }
-        static Row of(String key, String title, List<Item> all) {
-            Row r = new Row(key, title);
-            r.all = r.items = all;
-            return r;
+        private Row(String key, String title, List<Item> items) {
+            this.key = key; this.title = title; this.items = items;
+            int m = items.size();
+            for (Item i : items) m = 31 * (31 * m + i.key().hashCode()) + i.name.hashCode() + i.logo.hashCode();
+            mark = m;
         }
-        Row to(String kind, String group) {
-            this.kind = kind; this.group = group;
-            if (all.size() > LIMIT) items = new ArrayList<>(all.subList(0, LIMIT));
-            return this;
-        }
-        boolean more() { return kind != null && all.size() > items.size(); }
+        static Row of(String key, String title, List<Item> items) { return new Row(key, title, items); }
         Row wide() { wide = true; return this; }
         int shape() { if (wide && !items.get(0).live()) return Card.WIDE; return items.get(0).live() ? Card.CHANNEL : Card.POSTER; }
     }
     interface Host {
         void open(Row r, Item i);
         void hold(Row r, Item i);
-        void all(String kind, String group);
         void highlight(Row r, Item i);
     }
 
@@ -70,10 +63,11 @@ final class Rows extends VerticalGridView {
     List<Row> rows() { return rows; }
     /** Drawing everything again is slow and shows, so it is only done when something changed. */
     private String sign(List<Row> list, Set<String> favs) {
-        StringBuilder s = new StringBuilder();
+        StringBuilder s = new StringBuilder().append(favs.hashCode());
         for (Row r : list) {
-            s.append('\n').append(r.key).append(r.title).append(r.all.size());
-            for (Item i : r.items) s.append('|').append(i.full()).append(i.logo.length()).append(favs.contains(i.full())).append(i.live() ? 0 : App.progress(getContext(), i));
+            s.append('\n').append(r.key).append(r.title).append(r.mark);
+            // Anything half watched is near the start of some row, and a change there draws them all again.
+            for (Item i : r.items.subList(0, Math.min(40, r.items.size()))) if (!i.live()) s.append('|').append(App.progress(getContext(), i));
         }
         return s.toString();
     }
@@ -183,7 +177,7 @@ final class Rows extends VerticalGridView {
     private final class Cards extends RecyclerView.Adapter<One> {
         final Row row;
         Cards(Row r) { row = r; }
-        @Override public int getItemCount() { return row.items.size() + (row.more() ? 1 : 0); }
+        @Override public int getItemCount() { return row.items.size(); }
         @Override public int getItemViewType(int i) { return row.shape(); }
         @NonNull @Override public One onCreateViewHolder(@NonNull ViewGroup p, int shape) {
             Card c = new Card(getContext(), shape);
@@ -192,13 +186,6 @@ final class Rows extends VerticalGridView {
         }
         @Override public void onBindViewHolder(@NonNull One h, int i) {
             Card c = (Card) h.itemView;
-            if (i >= row.items.size()) {
-                c.setTag(null);
-                c.more(row.all.size());
-                c.setOnClickListener(v -> host.all(row.kind, row.group));
-                c.setOnLongClickListener(null);
-                return;
-            }
             Item it = row.items.get(i);
             c.setTag(it);
             c.show(it, favs.contains(it.full()), it.live() ? 0 : App.progress(getContext(), it));

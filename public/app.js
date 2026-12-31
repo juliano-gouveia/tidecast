@@ -469,7 +469,8 @@ async function searchAll(text) {
 }
 
 // ---- categories: search, pin, hide, reorganise --------------------------------
-const THEMES = [['black', 'Black'], ['tide', 'Tide'], ['midnight', 'Midnight'], ['red', 'Red'], ['purple', 'Purple'], ['contrast', 'High contrast']];
+const THEMES = [['black', 'Black'], ['red', 'Red'], ['midnight', 'Blue'], ['tide', 'Green'], ['purple', 'Purple'], ['gold', 'Gold'], ['contrast', 'High contrast']];
+if (!THEMES.some(([id]) => id === store.get('theme', 'black'))) store.set('theme', 'black');
 const dress = () => { document.documentElement.dataset.theme = store.get('theme', 'black'); };
 dress();
 const SORT_ICON = '<svg viewBox="0 0 640 640" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M320 56L104 288L536 288L320 56zM320 584L536 352L104 352L320 584z"/></svg>';

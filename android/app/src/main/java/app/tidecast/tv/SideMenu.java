@@ -135,16 +135,16 @@ final class SideMenu extends FrameLayout {
     /** The blurred picture from behind, tinted. */
     private final class Glass extends Drawable {
         private final Bitmap b;
-        private final Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-        Glass(Bitmap b) { this.b = b; }
+        private final Paint p = new Paint(), seen = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        Glass(Bitmap b) { this.b = b; seen.setColorFilter(Ui.filter()); }
         @Override public void draw(Canvas c) {
             c.save();
             c.clipRect(getBounds());
-            if (b != null) c.drawBitmap(b, null, new Rect(0, 0, SideMenu.this.getWidth(), SideMenu.this.getHeight()), p);
+            if (b != null) c.drawBitmap(b, null, new Rect(0, 0, SideMenu.this.getWidth(), SideMenu.this.getHeight()), seen);
             boolean glass = Ui.glass();
-            c.drawColor(glass ? Ui.alpha(Ui.BG, b == null ? 0x8C : 0x5A) : Ui.alpha(Ui.PANEL, b == null ? 0xC8 : 0x8C));
+            c.drawColor(glass ? b == null ? Ui.tintLive() : Ui.tint(0x5A) : Ui.alpha(Ui.PANEL, b == null ? 0xC8 : 0x8C));
             if (glass) {
-                p.setShader(new LinearGradient(0, 0, getBounds().right, getBounds().bottom, 0x3DFFFFFF, 0x0AFFFFFF, Shader.TileMode.CLAMP));
+                p.setShader(new LinearGradient(0, 0, getBounds().right, getBounds().bottom, Ui.shine(), Ui.alpha(Ui.shine(), 0x0A), Shader.TileMode.CLAMP));
                 c.drawRect(getBounds(), p);
                 p.setShader(null);
             }

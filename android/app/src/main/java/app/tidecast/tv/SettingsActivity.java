@@ -37,6 +37,12 @@ public final class SettingsActivity extends Activity {
         name.setPadding(Ui.dp(this, 14), 0, 0, 0);
         me.addView(name);
         left.addView(me);
+        ImageView badge = Ui.badge(this);
+        if (badge != null) {
+            LinearLayout.LayoutParams bp = Ui.lp(Ui.dp(this, 190), Ui.dp(this, 190), 0);
+            bp.topMargin = Ui.dp(this, 56);
+            left.addView(badge, bp);
+        }
         page.addView(left, Ui.lp(Ui.dp(this, 330), Ui.FILL, 0));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(list = Ui.box(this, LinearLayout.VERTICAL));
@@ -132,11 +138,12 @@ public final class SettingsActivity extends Activity {
 
         head("Tidecast on this device");
         row("Theme", Ui.theme.name, () -> {
-            String[] themes = new String[Ui.THEMES.length];
+            java.util.List<Ui.Theme> all = Ui.themes(this);
+            String[] themes = new String[all.size()];
             int current = 0;
-            for (int i = 0; i < themes.length; i++) { themes[i] = Ui.THEMES[i].name; if (Ui.THEMES[i] == Ui.theme) current = i; }
+            for (int i = 0; i < themes.length; i++) { themes[i] = all.get(i).name; if (all.get(i) == Ui.theme) current = i; }
             new Sheet(this).setTitle("Theme").setSingleChoiceItems(themes, current, (d, n) -> {
-                prefs.edit().putString("theme", Ui.THEMES[n].id).apply();
+                prefs.edit().putString("theme", all.get(n).id).apply();
                 d.dismiss();
                 recreate();
             }).open();

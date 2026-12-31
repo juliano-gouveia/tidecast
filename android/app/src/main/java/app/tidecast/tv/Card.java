@@ -106,15 +106,4 @@ final class Card extends FrameLayout {
         done.getLayoutParams().width = Math.round(Ui.dp(getContext(), width(shape)) * f);
         done.requestLayout();
     }
-    /** The card at the end of a row that leads to everything in it. */
-    void more(int count) {
-        item = null;
-        Glide.with(getContext()).clear(picture);
-        picture.setImageDrawable(null);
-        name.setText("See all\n" + String.format(java.util.Locale.getDefault(), "%,d", count));
-        name.setVisibility(VISIBLE);
-        setContentDescription("See all");
-        star.setVisibility(GONE); caption.setVisibility(GONE);
-        progress(0);
-    }
 }

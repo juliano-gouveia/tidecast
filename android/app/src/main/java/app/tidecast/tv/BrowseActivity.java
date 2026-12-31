@@ -25,7 +25,7 @@ public final class BrowseActivity extends Activity {
     private GridLayoutManager grid;
     private EditText search;
     private TextView note, refresh;
-    private boolean refreshing;
+    private boolean refreshing, loading, preloaded;
     private long notBefore;
     private static final long REFRESH_EVERY = 6 * 3600_000L;
     private final Runnable clock = this::clock;
@@ -97,12 +97,15 @@ public final class BrowseActivity extends Activity {
         tab = name; group = "";
         for (Map.Entry<String, TextView> e : tabs.entrySet()) e.getValue().setSelected(e.getKey().equals(name));
         favs = App.favourites(this);
-        items = new ArrayList<>();
         search.setText("");
-        rebuild();
-        note.setText("Loading…");
         int id = ++loadId;
         Provider p = App.provider;
+        List<Item> ready = name.equals(FAVS) ? null : p.peek(name);
+        loading = ready == null;
+        items = loading ? new ArrayList<>() : ready;
+        rebuild();
+        if (!loading) return;
+        note.setText(name.equals(Item.MOVIES) ? "Loading movies…" : name.equals(Item.SERIES) ? "Loading series…" : "Loading…");
         Set<String> wanted = favs;
         App.run(() -> {
             if (!name.equals(FAVS)) return p.load(name);
@@ -115,10 +118,22 @@ public final class BrowseActivity extends Activity {
             return out;
         }, (list, error) -> {
             if (id != loadId || isDestroyed()) return;
+            loading = false;
             if (error != null) { note.setText(error + "\nPress the tab again to retry."); return; }
             items = list;
             rebuild();
+            if (name.equals(Item.LIVE)) preload(p);
         });
+    }
+
+    /** Fetches movies and series before they are asked for. */
+    private void preload(Provider p) {
+        if (preloaded) return;
+        preloaded = true;
+        App.run(() -> {
+            for (String k : new String[]{Item.MOVIES, Item.SERIES}) try { p.load(k); } catch (Provider.Problem ignored) { } // its tab will retry
+            return true;
+        }, (ok, error) -> { if (!isDestroyed() && p == App.provider && p.freshAt == 0) refresh(false); });
     }
 
     // ---- refreshing ----
@@ -198,6 +213,7 @@ public final class BrowseActivity extends Activity {
         grid.setSpanCount(tab.equals(Item.LIVE) ? 1 : 5);
         itemList.getAdapter().notifyDataSetChanged();
         itemList.scrollToPosition(0);
+        if (loading) return; // keep saying so, rather than claiming there is nothing
         note.setText(!out.isEmpty() ? "" : !all ? "Nothing matches." : tab.equals(FAVS) ? "Nothing here yet.\nHold OK or press Menu on something to keep it here." : "This playlist has nothing in this section.");
     }
 
@@ -299,7 +315,7 @@ public final class BrowseActivity extends Activity {
         }
         @Override public void onBindViewHolder(@NonNull Holder h, int i) {
             String g = groups.get(i);
-            h.name.setText((g.isEmpty() ? "Everything" : g) + "  " + counts.get(g));
+            h.name.setText((g.isEmpty() ? "Everything" : g) + (loading ? "" : "  " + counts.get(g)));
             h.itemView.setSelected(g.equals(group));
         }
     }

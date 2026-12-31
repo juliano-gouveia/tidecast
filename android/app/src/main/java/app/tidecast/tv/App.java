@@ -69,6 +69,7 @@ final class App {
         List<Profile> all = profiles(c);
         for (Iterator<Profile> it = all.iterator(); it.hasNext(); ) if (it.next().id.equals(p.id)) it.remove();
         saveProfiles(c, all);
+        ListCache.forget(p);
         prefs(c).edit().remove("favs." + p.id).apply();
         c.getSharedPreferences("resume." + p.id, Context.MODE_PRIVATE).edit().clear().apply();
     }

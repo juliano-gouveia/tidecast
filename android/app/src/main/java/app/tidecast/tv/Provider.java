@@ -152,13 +152,24 @@ final class Provider {
         if (!status.isEmpty() && !status.equals("Active")) throw new Problem("This account is " + status.toLowerCase(Locale.ROOT) + ".");
     }
 
-    synchronized List<Item> load(String kind) throws IOException {
-        List<Item> have = cache.get(kind);
-        if (have != null) return have;
-        if (!xtream()) return new ArrayList<>();
-        List<Item> out = fetchKind(kind);
-        cache.put(kind, out);
-        return out;
+    /** The list if it is already in memory, else null. Never waits. */
+    synchronized List<Item> peek(String kind) { return cache.get(kind); }
+    private synchronized void keep(String kind, List<Item> list) { cache.put(kind, list); }
+
+    private final Object liveLock = new Object(), movieLock = new Object(), seriesLock = new Object();
+
+    /** From memory, else from the copy saved last time, else from the provider. Each kind loads independently. */
+    List<Item> load(String kind) throws IOException {
+        synchronized (kind.equals(Item.LIVE) ? liveLock : kind.equals(Item.MOVIES) ? movieLock : seriesLock) {
+            List<Item> have = peek(kind);
+            if (have != null) return have;
+            if (!xtream()) return new ArrayList<>();
+            List<Item> out = ListCache.read(profile, kind);
+            if (out != null) freshAt = 0; // good enough to show now, but due a refresh
+            else { out = fetchKind(kind); ListCache.write(profile, kind, out); }
+            keep(kind, out);
+            return out;
+        }
     }
 
     /** Loads everything again. The old lists stay in use until the new ones are complete. */
@@ -167,7 +178,7 @@ final class Provider {
         else {
             List<String> kinds;
             synchronized (this) { kinds = new ArrayList<>(cache.keySet()); }
-            for (String k : kinds) { List<Item> l = fetchKind(k); synchronized (this) { cache.put(k, l); } }
+            for (String k : kinds) { List<Item> l = fetchKind(k); keep(k, l); ListCache.write(profile, k, l); }
         }
         freshAt = System.currentTimeMillis();
     }
@@ -175,8 +186,13 @@ final class Provider {
     private List<Item> fetchKind(String kind) throws IOException {
         String cats = kind.equals(Item.LIVE) ? "get_live_categories" : kind.equals(Item.MOVIES) ? "get_vod_categories" : "get_series_categories";
         String list = kind.equals(Item.LIVE) ? "get_live_streams" : kind.equals(Item.MOVIES) ? "get_vod_streams" : "get_series";
-        Map<String, String> groups = new HashMap<>();
-        api(cats, "", r -> { each(r, m -> groups.put(get(m, "category_id"), get(m, "category_name"))); return null; });
+        // Both downloads run at the same time.
+        java.util.concurrent.FutureTask<Map<String, String>> names = new java.util.concurrent.FutureTask<>(() -> {
+            Map<String, String> g = new HashMap<>();
+            api(cats, "", r -> { each(r, m -> g.put(get(m, "category_id"), get(m, "category_name"))); return null; });
+            return g;
+        });
+        new Thread(names).start();
         List<Item> out = new ArrayList<>();
         api(list, "", r -> { each(r, m -> {
             Item i = new Item();
@@ -186,12 +202,16 @@ final class Provider {
             i.name = get(m, "name", "title");
             if (i.name.isEmpty()) i.name = "Untitled";
             i.logo = get(m, "stream_icon", "cover");
-            String g = groups.get(get(m, "category_id"));
-            i.group = g == null || g.isEmpty() ? "Other" : g;
+            i.group = get(m, "category_id"); // replaced by its name below
             String ext = get(m, "container_extension");
             if (!ext.isEmpty()) i.ext = ext;
             out.add(i);
         }); return null; });
+        Map<String, String> groups;
+        try { groups = names.get(); }
+        catch (java.util.concurrent.ExecutionException e) { if (e.getCause() instanceof IOException) throw (IOException) e.getCause(); throw new Problem("The provider's categories could not be read."); }
+        catch (InterruptedException e) { throw new Problem("Loading was interrupted."); }
+        for (Item i : out) { String g = groups.get(i.group); i.group = g == null || g.isEmpty() ? "Other" : g; }
         return out;
     }
 

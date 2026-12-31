@@ -6,7 +6,7 @@ android {
     namespace = 'app.tidecast.tv'
     compileSdk = 36
     buildToolsVersion = '36.0.0'
-    defaultConfig { applicationId = 'app.tidecast.tv'; minSdk = 23; targetSdk = 34; versionCode = (findProperty('code') ?: 2) as int; versionName = findProperty('ver') ?: '1.1' }
+    defaultConfig { applicationId = 'app.tidecast.tv'; minSdk = 23; targetSdk = 34; versionCode = (findProperty('code') ?: 3) as int; versionName = findProperty('ver') ?: '1.2' }
     signingConfigs { own { if (keyFile.exists()) { storeFile = rootProject.file('tidecast.jks'); storePassword = keys.password; keyAlias = 'tidecast'; keyPassword = keys.password } } }
     buildTypes { release { minifyEnabled = false; if (keyFile.exists()) signingConfig = signingConfigs.own } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

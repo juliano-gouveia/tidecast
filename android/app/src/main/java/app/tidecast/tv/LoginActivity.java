@@ -23,6 +23,7 @@ public final class LoginActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        ListCache.dir = getCacheDir();
         LinearLayout page = Ui.box(this, LinearLayout.HORIZONTAL);
         int pad = Ui.dp(this, 48);
         page.setPadding(pad, Ui.dp(this, 32), pad, Ui.dp(this, 24));

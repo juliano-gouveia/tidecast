@@ -214,6 +214,8 @@ async function openTab(name) {
     if (id !== loadId || !provider) return;
     if (!items.length) return view.replaceChildren(h('p', { class: 'empty' }, name === 'favs' ? 'Nothing here yet. Press ★ on a channel, movie or series to keep it here.' : `This playlist has no ${name === 'live' ? 'live channels' : name}.`));
     name === 'live' ? liveView(view) : gridView(view);
+    // Have movies and series ready before they are asked for. A failure is retried when the tab opens.
+    if (name === 'live') { const p = provider; p.load('movies').catch(() => {}).then(() => p.load('series')).catch(() => {}); }
   } catch (e) {
     if (id === loadId) view.replaceChildren(h('div', { class: 'empty' }, h('p', {}, e.message), h('button', { class: 'primary', type: 'button', onclick: () => openTab(name) }, 'Try again')));
   }

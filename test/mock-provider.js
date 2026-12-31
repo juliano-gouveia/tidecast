@@ -46,6 +46,8 @@ http.createServer((req, res) => {
     const a = q.get('action'), now = Math.floor(Date.now() / 1000);
     if (!a) return json({ user_info: { auth: 1, status: 'Active', exp_date: String(now + 864e4), max_connections: '1' } });
     if (a === 'get_short_epg') return json({ epg_listings: [0, 1, 2].map((i) => ({ title: b64(['Morning bars', 'Más barras', 'Late bars'][i]), description: b64('Colour bars & a tone.'), start_timestamp: now - 900 + i * 1800, stop_timestamp: now + 900 + i * 1800 })) });
+    const slow = /vod_streams|get_series$/.test(a) ? Number(process.env.MOCK_SLOW) || 0 : 0; // imitates a big list
+    if (slow) return setTimeout(() => json(api[a]), slow);
     return json(typeof api[a] === 'function' ? api[a]() : api[a] ?? []);
   }
   if (u.pathname === '/list.m3u') return res.end(`#EXTM3U url-tvg="${base}/guide.xml"\n#EXTINF:-1 tvg-id="one" group-title="News, etc",Pattern, One\n${base}/hls/a.m3u8\n#EXTINF:-1 group-title="Films",Film\n${base}/movie/x/y/1.mp4\n#EXTINF:-1 group-title="Shows",Show S01E02\n${base}/series/x/y/2.mp4\n#EXTINF:-1 group-title="Shows",Show S01E01\n${base}/series/x/y/1.mp4\n`);

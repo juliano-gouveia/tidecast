@@ -1,169 +1,110 @@
 package app.tidecast.tv;
 
-import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.*;
 import android.content.Intent;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.*;
-import android.view.inputmethod.*;
 import android.widget.*;
-import java.util.List;
+import java.util.*;
 
+/** The first screen: who is watching? */
 public final class LoginActivity extends Activity {
     static final String SWITCH = "switch";
-    private static final String[] TYPES = {"xtream", "m3u", "tuner", "stream"}, LABELS = {"Login", "Link", "TV tuner", "One channel"},
-            HINTS = {"", "Playlist address, https://example.com/list.m3u", "Tuner address, for example 192.168.1.20", "Stream address, https://example.com/live.m3u8"};
-    private String type = TYPES[0];
+    private LinearLayout list;
+    private TextView message;
     private boolean busy;
-    private final TextView[] kindButtons = new TextView[TYPES.length];
-    private TextView message, add;
-    private EditText name, server, user, pass, url;
-    private LinearLayout saved;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         ListCache.dir = getCacheDir();
-        LinearLayout page = Ui.box(this, LinearLayout.HORIZONTAL);
+        App.upgrade(this);
+        Updater.watch(getApplication());
+        LinearLayout page = Ui.box(this, LinearLayout.VERTICAL);
         int pad = Ui.dp(this, 48);
-        page.setPadding(pad, Ui.dp(this, 32), pad, Ui.dp(this, 24));
-
-        saved = Ui.box(this, LinearLayout.VERTICAL);
-        page.addView(saved, Ui.lp(0, Ui.FILL, 1));
-
-        LinearLayout form = Ui.box(this, LinearLayout.VERTICAL);
-        form.addView(Ui.title(this, "Add a playlist", 20));
-        LinearLayout kinds = Ui.box(this, LinearLayout.HORIZONTAL);
-        for (int i = 0; i < TYPES.length; i++) {
-            int n = i;
-            kinds.addView(kindButtons[i] = Ui.button(this, LABELS[i], v -> choose(n)));
-        }
-        put(form, kinds);
-        int plain = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, web = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
-        put(form, name = Ui.input(this, "Name, for example Living room", plain));
-        put(form, server = Ui.input(this, "Server address, http://example.com:8080", web));
-        put(form, user = Ui.input(this, "Username", plain));
-        put(form, pass = Ui.input(this, "Password", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD));
-        put(form, url = Ui.input(this, HINTS[1], web));
-        // The TV keyboard covers the button, so its Done key submits too.
-        for (EditText last : new EditText[]{pass, url}) {
-            last.setImeOptions(EditorInfo.IME_ACTION_DONE);
-            last.setOnEditorActionListener((v, action, key) -> {
-                if (action != EditorInfo.IME_ACTION_DONE && (key == null || key.getAction() != KeyEvent.ACTION_DOWN)) return false;
-                ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(), 0);
-                submit();
-                return true;
-            });
-        }
-        for (EditText e : new EditText[]{name, server, user}) e.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        add = Ui.button(this, "Add playlist", v -> submit());
-        add.setTextColor(Ui.textColors(Ui.TEXT)); add.setBackground(Ui.focusable(this, Ui.RAISE)); add.setGravity(Gravity.CENTER);
-        put(form, add);
-        put(form, message = Ui.text(this, "", 15, 0xFFFFB59A));
+        page.setPadding(pad, Ui.dp(this, 32), pad, 0);
+        page.addView(Ui.title(this, "Tidecast", 32));
+        page.addView(message = Ui.text(this, "", 16, Ui.DIM));
+        message.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 12));
         ScrollView scroll = new ScrollView(this);
-        scroll.addView(form);
-        page.addView(scroll, Ui.lp(0, Ui.FILL, 1.2f));
+        scroll.addView(list = Ui.box(this, LinearLayout.VERTICAL));
+        page.addView(scroll, Ui.lp(Ui.FILL, 0, 1));
         setContentView(page);
-        choose(0);
+        if (b == null) begin();
+    }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); begin(); }
+    @Override protected void onResume() { super.onResume(); draw(); if (!busy) Updater.resumed(this); }
+    @Override protected void onPause() { super.onPause(); Updater.paused(this); }
 
+    /** Goes straight in when there is nothing to choose. */
+    private void begin() {
+        if (getIntent().getBooleanExtra(SWITCH, false)) return;
+        List<Profile> all = App.people(this);
         String last = App.prefs(this).getString("last", "");
-        if (b == null && !getIntent().getBooleanExtra(SWITCH, false))
-            for (Profile p : App.profiles(this)) if (p.id.equals(last)) open(p, false);
+        for (Profile p : all) if (all.size() == 1 || (p.auto && p.id.equals(last))) { pick(p); return; }
     }
-    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); }
-    @Override protected void onResume() { super.onResume(); drawSaved(); }
 
-    private void put(LinearLayout l, View v) {
-        LinearLayout.LayoutParams p = Ui.lp(Ui.FILL, Ui.WRAP, 0);
-        p.topMargin = Ui.dp(this, 9);
-        l.addView(v, p);
-    }
-    private void choose(int n) {
-        type = TYPES[n];
-        boolean link = n > 0;
-        for (int i = 0; i < TYPES.length; i++) kindButtons[i].setSelected(i == n);
-        if (link) url.setHint(HINTS[n]);
-        for (View v : new View[]{server, user, pass}) v.setVisibility(link ? View.GONE : View.VISIBLE);
-        url.setVisibility(link ? View.VISIBLE : View.GONE);
-    }
-    private void drawSaved() {
-        saved.removeAllViews();
-        saved.addView(Ui.title(this, "Tidecast", 32));
-        List<Profile> all = App.profiles(this);
-        TextView hint = Ui.text(this, all.isEmpty()
-                ? "Add your own provider login or playlist to start. Tidecast has no channels of its own.\n\nTyping is easier with the keyboard in the Fire TV app on your phone."
-                : "Your playlists. Hold OK on one to remove it.", 15, Ui.DIM);
-        hint.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 40), Ui.dp(this, 12));
-        saved.addView(hint);
+    private void draw() {
+        List<Profile> all = App.people(this);
+        if (!busy) message.setText("Who is watching?");
+        list.removeAllViews();
         for (Profile p : all) {
-            TextView t = Ui.button(this, p.name, v -> open(p, false));
-            t.setTextSize(18);
-            t.setOnLongClickListener(v -> {
-                new AlertDialog.Builder(this).setMessage("Remove \"" + p.name + "\" and its favourites?")
-                        .setPositiveButton("Remove", (d, w) -> { App.forget(this, p); drawSaved(); }).setNegativeButton("Keep", null).show();
-                return true;
-            });
-            saved.addView(t, Ui.lp(Ui.dp(this, 300), Ui.WRAP, 0));
+            TextView t = Ui.button(this, p.name + (p.hasCode() && p.askOpen ? "   🔒" : ""), v -> pick(p));
+            t.setTextSize(22); t.setTextColor(Ui.textColors(Ui.TEXT));
+            t.setOnLongClickListener(v -> { Pin.guard(this, p, "Code for " + p.name, () -> delete(this, p, this::draw)); return true; });
+            list.addView(t, Ui.lp(Ui.dp(this, 360), Ui.WRAP, 0));
         }
-        if (saved.getChildCount() > 2) saved.getChildAt(2).requestFocus(); else kindButtons[0].requestFocus();
-        TextView update = Ui.button(this, "Check for updates", v -> Updater.check(this, true));
-        LinearLayout.LayoutParams up = Ui.lp(Ui.WRAP, Ui.WRAP, 0);
-        up.topMargin = Ui.dp(this, 16);
-        saved.addView(update, up);
-        TextView version = Ui.text(this, "Version " + Updater.version(this), 13, Ui.DIM);
-        version.setPadding(Ui.dp(this, 14), 0, 0, 0);
-        saved.addView(version);
+        TextView add = Ui.button(this, "+ Add a profile", v -> Ui.ask(this, "Name for the new profile", "", name -> {
+            Profile p = new Profile();
+            p.name = name;
+            App.save(this, p);
+            pick(p);
+        }));
+        LinearLayout.LayoutParams gap = Ui.lp(Ui.dp(this, 360), Ui.WRAP, 0);
+        gap.topMargin = Ui.dp(this, 10);
+        list.addView(add, gap);
+        list.addView(Ui.button(this, "Check for updates", v -> Updater.check(this, true)), Ui.lp(Ui.dp(this, 360), Ui.WRAP, 0));
+        TextView hint = Ui.text(this, "Hold OK on a profile to delete it.   Version " + Updater.version(this), 13, Ui.DIM);
+        hint.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), 0, Ui.dp(this, 20));
+        list.addView(hint);
+        int at = 0;
+        String last = App.prefs(this).getString("last", "");
+        for (int i = 0; i < all.size(); i++) if (all.get(i).id.equals(last)) at = i;
+        list.getChildAt(at).requestFocus();
     }
 
-    private void submit() {
-        Profile p = new Profile();
-        p.type = type;
-        String address = url.getText().toString().trim();
-        try {
-            if (type.equals("tuner")) {
-                android.net.Uri u = android.net.Uri.parse(Provider.cleanServer(address));
-                p.url = u.getScheme() + "://" + u.getEncodedAuthority() + "/lineup.json"; p.name = "TV tuner";
-            } else if (!type.equals("xtream")) { p.url = address; p.name = android.net.Uri.parse(p.url).getHost(); }
-            else {
-                p.server = Provider.cleanServer(server.getText().toString());
-                p.user = user.getText().toString().trim(); p.pass = pass.getText().toString().trim();
-                if (p.user.isEmpty() || p.pass.isEmpty()) { message.setText("Enter your username and password."); return; }
-                p.name = android.net.Uri.parse(p.server).getHost();
-            }
-        } catch (Provider.Problem e) { message.setText(e.getMessage()); return; }
-        String n = name.getText().toString().trim();
-        if (!n.isEmpty()) p.name = n;
-        if (p.name == null || p.name.isEmpty()) p.name = "Playlist";
-        open(p, true);
+    static void delete(Activity a, Profile p, Runnable after) {
+        new AlertDialog.Builder(a).setMessage("Delete the profile \"" + p.name + "\", with its favourites, history and settings? Sources that no other profile uses are deleted too.")
+                .setPositiveButton("Delete", (d, w) -> { App.deleteProfile(a, p); after.run(); }).setNegativeButton("Keep", null).show();
     }
 
-    private void open(Profile p, boolean isNew) {
+    private void pick(Profile p) {
         if (busy) return;
+        if (p.askOpen) Pin.guard(this, p, "Code for " + p.name, () -> open(p)); else open(p);
+    }
+
+    private void open(Profile p) {
+        App.prefs(this).edit().putString("last", p.id).apply();
+        Collection<Provider> have = App.library == null ? Collections.emptyList() : App.library.providers();
+        App.who = p;
+        App.library = null;
+        if (p.sources.isEmpty()) { startActivity(new Intent(this, SourceActivity.class).putExtra(SourceActivity.ENTER, true)); return; }
         busy = true;
+        Updater.paused(this); // the list is about to cover this screen, so an offer belongs there
         message.setText("Opening " + p.name + "…");
-        App.run(() -> {
-            Profile login = isNew && p.type.equals("m3u") ? Provider.loginFromLink(p.url) : null;
-            if (login != null) {
-                login.name = p.name;
-                try { Provider x = new Provider(login); x.connect(); return x; } catch (Provider.Problem ignored) { } // then use it as a plain playlist
-            }
-            Provider x = new Provider(p);
-            x.connect();
-            return x;
-        }, (pr, error) -> {
+        App.run(() -> Library.open(getApplicationContext(), p, have), (lib, error) -> {
             busy = false;
             if (isDestroyed()) return;
-            if (error != null) { message.setText(error); return; }
-            message.setText("");
-            if (isNew) {
-                List<Profile> all = App.profiles(this);
-                all.add(pr.profile);
-                App.saveProfiles(this, all);
-                for (EditText e : new EditText[]{name, server, user, pass, url}) e.setText("");
-            }
-            App.prefs(this).edit().putString("last", pr.profile.id).apply();
-            App.provider = pr;
+            message.setText("Who is watching?");
+            if (error != null) { trouble(p, error); if (hasWindowFocus()) Updater.resumed(this); return; }
+            App.library = lib;
+            App.changed = false;
             startActivity(new Intent(this, BrowseActivity.class));
         });
+    }
+    /** A source that stopped working must not lock anyone out of fixing it. */
+    private void trouble(Profile p, String error) {
+        AlertDialog.Builder d = new AlertDialog.Builder(this).setTitle("Could not open " + p.name).setMessage(error)
+                .setPositiveButton("Try again", (x, w) -> open(p)).setNegativeButton("Close", null);
+        d.setNeutralButton("Settings", (x, w) -> SettingsActivity.open(this)).show();
     }
 }

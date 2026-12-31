@@ -4,10 +4,14 @@ An open source IPTV player for Fire TV, Android TV and your computer. It is only
 
 ## What it does
 
-- Live TV with low delay, movies and series, with search and favourites
+- Live TV with low delay, movies and series, with search, favourites and recently watched
+- Profiles, each with its own sources, favourites, history and settings
+- Parental codes: ask for 4 digits to open a profile, to change its settings, or both
+- Several sources at once: switch between them or merge them into one list
+- Hide categories you do not want, per profile and per source
 - Programme guide, resume where you stopped, next episode plays by itself
-- Lists refresh every 6 hours, or when you press Refresh
-- The TV app offers new versions from this page
+- Lists refresh by themselves (every 6 hours unless you change it) or when you ask
+- The TV app looks for a new version here when it opens. You can turn that off
 
 ## Ways to add channels
 
@@ -29,6 +33,8 @@ Needs Android 6 or newer. Fire TV models that run Vega OS cannot install Android
 2. Install it with the Downloader app, or with `adb install -r Tidecast-FireTV.apk`.
 3. To let it update itself, allow Tidecast under "Install unknown apps". Android asks you to confirm each update.
 
+To hide a category, hold OK on it in the list, or open Settings and choose the source. For a child's profile, set a code and turn on "Ask for the code to change its settings and sources", otherwise hidden categories can be shown again.
+
 **Remote:** Up and Down change channel. OK shows the guide. Hold OK, or press Menu, to add a favourite. Play/Pause pauses live TV and then returns to live.
 
 ## Computer
@@ -46,7 +52,9 @@ Then open http://localhost:4780. On Windows you can double-click `start.cmd` ins
 
 ## Privacy
 
-Tidecast has no accounts, ads or tracking. Logins are stored on your device, unencrypted, in the app's private storage or your browser. The computer version only accepts connections from the same computer. The TV app asks GitHub for new versions about twice a day.
+Tidecast has no accounts, ads or tracking. Logins are stored on your device, unencrypted, in the app's private storage or your browser. The computer version only accepts connections from the same computer. The TV app asks GitHub for new versions when it opens, unless you turn that off.
+
+Codes are stored as salted hashes. They keep children out, but on a computer someone who knows browsers well can get around them. A lost code cannot be looked up: on TV, the only fix is clearing the app's data.
 
 ## Development
 

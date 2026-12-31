@@ -1,13 +1,15 @@
 package app.tidecast.tv;
 
+import android.app.*;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.*;
-import android.text.TextUtils;
+import android.text.*;
 import android.util.TypedValue;
 import android.view.*;
+import android.view.inputmethod.*;
 import android.widget.*;
 
 /** Colours and small view builders, sized for reading from a sofa. */
@@ -62,6 +64,28 @@ final class Ui {
         d.addState(new int[]{}, round(PANEL, dp(c, 6)));
         e.setBackground(d);
         return e;
+    }
+    /** The TV keyboard covers what is below a field, so its Done key acts too. */
+    static void onDone(EditText e, Runnable done) {
+        e.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        e.setOnEditorActionListener((v, action, key) -> {
+            if (action != EditorInfo.IME_ACTION_DONE && (key == null || key.getAction() != KeyEvent.ACTION_DOWN)) return false;
+            ((InputMethodManager) v.getContext().getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(), 0);
+            done.run();
+            return true;
+        });
+    }
+    interface Answer { void got(String text); }
+    static void ask(Activity a, String title, String now, Answer got) {
+        EditText e = input(a, title, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        e.setText(now); e.setSelection(now.length());
+        AlertDialog d = new AlertDialog.Builder(a).setTitle(title).setView(e).setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
+        Runnable save = () -> { String s = e.getText().toString().trim(); if (s.isEmpty()) return; d.dismiss(); got.got(s); };
+        onDone(e, save);
+        if (d.getWindow() != null) d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        d.show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> save.run());
+        e.requestFocus();
     }
     static LinearLayout box(Context c, int orientation) { LinearLayout l = new LinearLayout(c); l.setOrientation(orientation); return l; }
     static LinearLayout.LayoutParams lp(int w, int h, float weight) { return new LinearLayout.LayoutParams(w, h, weight); }

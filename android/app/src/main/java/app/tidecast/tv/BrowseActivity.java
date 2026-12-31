@@ -1,6 +1,6 @@
 package app.tidecast.tv;
 
-import android.app.Activity;
+import android.app.*;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.*;
@@ -14,7 +14,7 @@ import java.text.Normalizer;
 import java.util.*;
 
 public final class BrowseActivity extends Activity {
-    private static final String FAVS = "favs";
+    static final String FAVS = "favs", RECENT = "recent";
     private String tab = Item.LIVE, group = "";
     private List<Item> items = new ArrayList<>(), shown = new ArrayList<>();
     private final List<String> groups = new ArrayList<>();
@@ -24,27 +24,24 @@ public final class BrowseActivity extends Activity {
     private RecyclerView groupList, itemList;
     private GridLayoutManager grid;
     private EditText search;
-    private TextView note, refresh;
-    private boolean refreshing, loading, preloaded;
+    private TextView note, from;
+    private boolean refreshing, loading;
+    private Library preloaded;
     private long notBefore;
-    private static final long REFRESH_EVERY = 6 * 3600_000L;
     private final Runnable clock = this::clock;
     private int loadId;
     private final Runnable filterSoon = this::filter;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        if (App.provider == null) { finish(); return; }
+        if (App.library == null) { finish(); return; }
         LinearLayout page = Ui.box(this, LinearLayout.VERTICAL);
         int side = Ui.dp(this, 32);
         page.setPadding(side, Ui.dp(this, 18), side, 0);
 
         LinearLayout top = Ui.box(this, LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = Ui.title(this, "Tidecast", 20);
-        brand.setPadding(0, 0, Ui.dp(this, 20), 0);
-        top.addView(brand);
-        tab(top, Item.LIVE, "Live"); tab(top, Item.MOVIES, "Movies"); tab(top, Item.SERIES, "Series"); tab(top, FAVS, "Favourites");
+        tab(top, Item.LIVE, "Live"); tab(top, Item.MOVIES, "Movies"); tab(top, Item.SERIES, "Series"); tab(top, FAVS, "Favourites"); tab(top, RECENT, "Recent");
         search = Ui.input(this, "Search", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         search.addTextChangedListener(new TextWatcher() {
@@ -54,10 +51,12 @@ public final class BrowseActivity extends Activity {
         });
         LinearLayout.LayoutParams sp = Ui.lp(0, Ui.WRAP, 1);
         sp.leftMargin = sp.rightMargin = Ui.dp(this, 16);
-        top.addView(refresh = Ui.button(this, "Refresh", v -> refresh(true)));
-        TextView who = Ui.button(this, App.provider.profile.name, v -> { startActivity(new Intent(this, LoginActivity.class).putExtra(LoginActivity.SWITCH, true)); finish(); });
-        who.setMaxWidth(Ui.dp(this, 160)); Ui.oneLine(who);
+        top.addView(from = Ui.button(this, "", v -> sources()));
+        from.setMaxWidth(Ui.dp(this, 150)); Ui.oneLine(from);
+        TextView who = Ui.button(this, App.who.name, v -> { startActivity(new Intent(this, LoginActivity.class).putExtra(LoginActivity.SWITCH, true)); finish(); });
+        who.setMaxWidth(Ui.dp(this, 120)); Ui.oneLine(who);
         top.addView(who);
+        top.addView(Ui.button(this, "Settings", v -> SettingsActivity.open(this)));
         top.addView(search, sp); // last, because the TV keyboard opens as soon as it is highlighted
         page.addView(top);
 
@@ -83,8 +82,70 @@ public final class BrowseActivity extends Activity {
         page.addView(body, bp);
         for (RecyclerView r : new RecyclerView[]{groupList, itemList}) { r.setClipToPadding(false); r.setPadding(0, 0, 0, Ui.dp(this, 24)); }
         setContentView(page);
-        tabs.get(Item.LIVE).requestFocus();
-        open(Item.LIVE);
+        show(App.who.start);
+    }
+
+    /** Draws what depends on settings, then opens a section. */
+    private void show(String name) {
+        Profile p = App.who;
+        tabs.get(Item.MOVIES).setVisibility(p.movies ? View.VISIBLE : View.GONE);
+        tabs.get(Item.SERIES).setVisibility(p.series ? View.VISIBLE : View.GONE);
+        tabs.get(RECENT).setVisibility(p.recent ? View.VISIBLE : View.GONE);
+        from.setText(App.library.title());
+        if (App.library.problem != null) { Toast.makeText(this, App.library.problem, Toast.LENGTH_LONG).show(); App.library.problem = null; }
+        if (!tabs.containsKey(name) || tabs.get(name).getVisibility() != View.VISIBLE) name = Item.LIVE;
+        tabs.get(name).requestFocus();
+        open(name);
+    }
+
+    /** Builds the lists again after sources or settings changed. */
+    private void reload() {
+        App.changed = false;
+        Profile p = App.who;
+        if (p.sources.isEmpty()) {
+            startActivity(new Intent(this, SourceActivity.class).putExtra(SourceActivity.ENTER, true));
+            finish();
+            return;
+        }
+        int id = ++loadId;
+        loading = true; items = new ArrayList<>(); group = "";
+        rebuild();
+        note.setText("Loading…");
+        Library old = App.library;
+        App.run(() -> Library.open(getApplicationContext(), p, old.providers()), (lib, error) -> {
+            if (id != loadId || isDestroyed()) return;
+            if (error != null) { Toast.makeText(this, error, Toast.LENGTH_LONG).show(); if (!p.sources.contains(old.providers().get(0).source.id)) { loading = false; note.setText(error + "\nChoose another source at the top."); return; } }
+            else App.library = lib;
+            show(tab);
+        });
+    }
+
+    private void sources() {
+        Profile p = App.who;
+        List<String> names = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        boolean several = p.sources.size() > 1;
+        if (several) for (Source s : App.sources(this)) if (p.sources.contains(s.id)) {
+            names.add((!p.merge && App.library.providers().get(0).source.id.equals(s.id) ? "✓  " : "") + s.name);
+            acts.add(() -> { p.merge = false; p.current = s.id; App.save(this, p); reload(); });
+        }
+        if (several) { names.add((p.merge ? "✓  " : "") + "All sources, merged"); acts.add(() -> { p.merge = true; App.save(this, p); reload(); }); }
+        names.add("Refresh lists now"); acts.add(() -> refresh(true));
+        names.add("Add a source"); acts.add(() -> SettingsActivity.guard(this, () -> startActivity(new Intent(this, SourceActivity.class))));
+        new AlertDialog.Builder(this).setTitle("Sources").setItems(names.toArray(new String[0]), (d, n) -> acts.get(n).run()).show();
+    }
+
+    /** Hiding from the list itself: quicker than finding the category in settings. */
+    private void hideGroup(String g) {
+        if (g.isEmpty() || !(tab.equals(Item.LIVE) || tab.equals(Item.MOVIES) || tab.equals(Item.SERIES))) return;
+        String kind = tab;
+        SettingsActivity.guard(this, () -> new AlertDialog.Builder(this).setMessage("Hide \"" + g + "\" for " + App.who.name + "? You can show it again in Settings, under the source's name.")
+                .setPositiveButton("Hide", (d, w) -> {
+                    Set<String> all = App.hidden(this, App.who);
+                    for (Provider p : App.library.providers()) all.add(p.source.id + "|" + kind + "|" + g);
+                    App.hide(this, App.who, all);
+                    reload();
+                }).setNegativeButton("Keep", null).show());
     }
 
     private void tab(LinearLayout top, String key, String label) {
@@ -99,59 +160,55 @@ public final class BrowseActivity extends Activity {
         favs = App.favourites(this);
         search.setText("");
         int id = ++loadId;
-        Provider p = App.provider;
-        List<Item> ready = name.equals(FAVS) ? null : p.peek(name);
+        Library p = App.library;
+        boolean saved = name.equals(FAVS) || name.equals(RECENT);
+        List<Item> ready = saved ? null : p.peek(name);
         loading = ready == null;
         items = loading ? new ArrayList<>() : ready;
         rebuild();
         if (!loading) return;
         note.setText(name.equals(Item.MOVIES) ? "Loading movies…" : name.equals(Item.SERIES) ? "Loading series…" : "Loading…");
-        Set<String> wanted = favs;
-        App.run(() -> {
-            if (!name.equals(FAVS)) return p.load(name);
-            List<Item> out = new ArrayList<>();
-            for (String kind : new String[]{Item.LIVE, Item.MOVIES, Item.SERIES}) {
-                boolean any = false;
-                for (String k : wanted) any |= k.startsWith(kind + ":");
-                if (any) for (Item i : p.load(kind)) if (wanted.contains(i.key())) out.add(i);
-            }
-            return out;
-        }, (list, error) -> {
+        Collection<String> wanted = name.equals(RECENT) ? App.recent(this, App.who) : favs;
+        App.run(() -> saved ? p.find(wanted, name.equals(RECENT)) : p.load(name), (list, error) -> {
             if (id != loadId || isDestroyed()) return;
             loading = false;
             if (error != null) { note.setText(error + "\nPress the tab again to retry."); return; }
             items = list;
             rebuild();
-            if (name.equals(Item.LIVE)) preload(p);
+            preload(p);
         });
     }
 
     /** Fetches movies and series before they are asked for. */
-    private void preload(Provider p) {
-        if (preloaded) return;
-        preloaded = true;
+    private void preload(Library p) {
+        if (preloaded == p) return;
+        preloaded = p;
+        Profile who = p.who;
         App.run(() -> {
-            for (String k : new String[]{Item.MOVIES, Item.SERIES}) try { p.load(k); } catch (Provider.Problem ignored) { } // its tab will retry
+            for (String k : new String[]{Item.LIVE, Item.MOVIES, Item.SERIES}) if (!(k.equals(Item.MOVIES) && !who.movies) && !(k.equals(Item.SERIES) && !who.series)) try { p.load(k); } catch (Provider.Problem ignored) { } // its tab will retry
             return true;
-        }, (ok, error) -> { if (!isDestroyed() && p == App.provider && p.freshAt == 0) refresh(false); });
+        }, (ok, error) -> { if (!isDestroyed() && p == App.library && p.freshAt() == 0) refresh(false); });
     }
 
     // ---- refreshing ----
     private void clock() {
         App.ui.postDelayed(clock, 60_000);
         long now = System.currentTimeMillis();
-        if (now - App.provider.freshAt > REFRESH_EVERY && now > notBefore) refresh(false);
+        long every = App.prefs(this).getInt("refreshHours", 6) * 3600_000L;
+        if (every > 0 && now - App.library.freshAt() > every && now > notBefore) refresh(false);
     }
     private void refresh(boolean manual) {
         if (refreshing) return;
         refreshing = true;
-        refresh.setText("Refreshing…");
-        Provider p = App.provider;
+        from.setText("Refreshing…");
+        Library p = App.library;
         String at = tab;
-        App.run(() -> { p.refresh(); return at.equals(FAVS) ? null : p.load(at); }, (list, error) -> {
+        boolean saved = at.equals(FAVS) || at.equals(RECENT);
+        App.run(() -> { p.refresh(); return saved ? null : p.load(at); }, (list, error) -> {
             refreshing = false;
-            if (isDestroyed()) return;
-            refresh.setText("Refresh");
+            if (isDestroyed() || App.library == null) return;
+            from.setText(App.library.title());
+            if (p != App.library) return;
             if (error != null) {
                 notBefore = System.currentTimeMillis() + 15 * 60_000; // keep the old lists, try again later
                 if (manual) Toast.makeText(this, "Could not refresh. " + error, Toast.LENGTH_LONG).show();
@@ -159,14 +216,14 @@ public final class BrowseActivity extends Activity {
             }
             if (manual) Toast.makeText(this, "Lists are up to date.", Toast.LENGTH_SHORT).show();
             if (!at.equals(tab)) return;
-            if (at.equals(FAVS)) { if (manual) open(FAVS); } else swap(list);
+            if (saved) { if (manual) open(at); } else swap(list);
         });
     }
     /** Shows the new list while keeping the category, the search and the highlighted item. */
     private void swap(List<Item> list) {
         View on = itemList.getFocusedChild();
         int was = on == null ? -1 : itemList.getChildAdapterPosition(on);
-        String key = was >= 0 && was < shown.size() ? shown.get(was).key() : null;
+        String key = was >= 0 && was < shown.size() ? shown.get(was).full() : null;
         boolean inGroups = groupList.hasFocus();
         String keep = group;
         items = list;
@@ -175,13 +232,13 @@ public final class BrowseActivity extends Activity {
         if (inGroups) focusGroups();
         if (key == null) return;
         int now = Math.min(was, shown.size() - 1);
-        for (int i = 0; i < shown.size(); i++) if (shown.get(i).key().equals(key)) { now = i; break; }
+        for (int i = 0; i < shown.size(); i++) if (shown.get(i).full().equals(key)) { now = i; break; }
         if (now < 0) { focusGroups(); return; }
         int to = now;
         grid.scrollToPositionWithOffset(to, itemList.getHeight() / 3);
         itemList.post(() -> { RecyclerView.ViewHolder h = itemList.findViewHolderForAdapterPosition(to); if (h != null) h.itemView.requestFocus(); });
     }
-    @Override protected void onPause() { super.onPause(); App.ui.removeCallbacks(clock); }
+    @Override protected void onPause() { super.onPause(); App.ui.removeCallbacks(clock); Updater.paused(this); }
 
     private void rebuild() {
         groups.clear(); counts.clear();
@@ -214,7 +271,8 @@ public final class BrowseActivity extends Activity {
         itemList.getAdapter().notifyDataSetChanged();
         itemList.scrollToPosition(0);
         if (loading) return; // keep saying so, rather than claiming there is nothing
-        note.setText(!out.isEmpty() ? "" : !all ? "Nothing matches." : tab.equals(FAVS) ? "Nothing here yet.\nHold OK or press Menu on something to keep it here." : "This playlist has nothing in this section.");
+        note.setText(!out.isEmpty() ? "" : !all ? "Nothing matches." : tab.equals(FAVS) ? "Nothing here yet.\nHold OK or press Menu on something to keep it here."
+                : tab.equals(RECENT) ? "Nothing here yet.\nWhat you watch shows up here." : "There is nothing in this section.");
     }
 
     private void choose(int position) {
@@ -238,14 +296,16 @@ public final class BrowseActivity extends Activity {
     /** After zapping in the player, come back to the channel that was on. */
     @Override protected void onResume() {
         super.onResume();
-        if (App.provider == null) { finish(); return; }
+        if (App.library == null || App.who == null) { finish(); return; }
         App.ui.removeCallbacks(clock);
         clock();
-        Updater.check(this, false);
+        Updater.resumed(this);
+        if (App.changed) { reload(); return; }
+        if (tab.equals(RECENT) && !loading) { open(RECENT); return; }
         if (!tab.equals(Item.LIVE) || App.queue.isEmpty() || App.index >= App.queue.size() || !itemList.hasFocus()) return;
         int at = -1;
-        String key = App.queue.get(App.index).key();
-        for (int i = 0; i < shown.size() && at < 0; i++) if (shown.get(i).key().equals(key)) at = i;
+        String key = App.queue.get(App.index).full();
+        for (int i = 0; i < shown.size() && at < 0; i++) if (shown.get(i).full().equals(key)) at = i;
         if (at < 0) return;
         int to = at;
         grid.scrollToPositionWithOffset(at, itemList.getHeight() / 3);
@@ -304,6 +364,7 @@ public final class BrowseActivity extends Activity {
             v.setMaxLines(2); v.setEllipsize(TextUtils.TruncateAt.END);
             Holder h = new Holder(v);
             h.name = v;
+            v.setOnLongClickListener(x -> { int at = h.getBindingAdapterPosition(); if (at >= 0) hideGroup(groups.get(at)); return true; });
             v.setOnClickListener(x -> {
                 int at = h.getBindingAdapterPosition();
                 if (at < 0) return;
@@ -361,9 +422,9 @@ public final class BrowseActivity extends Activity {
         }
         @Override public void onBindViewHolder(@NonNull Holder h, int i, @NonNull List<Object> why) {
             Item it = shown.get(i);
-            boolean fav = favs.contains(it.key()), row = getItemViewType(i) == 0;
+            boolean fav = favs.contains(it.full()), row = getItemViewType(i) == 0;
             h.extra.setVisibility(fav ? View.VISIBLE : View.INVISIBLE);
-            h.name.setText(!row && fav ? "★ " + it.name : it.name);
+            h.name.setText(!row && fav ? "★ " + it.name : row && App.library != null && App.library.merged() ? it.name + "   ·  " + App.library.sourceName(it) : it.name);
             if (why.isEmpty()) onBindViewHolder(h, i);
         }
         @Override public void onBindViewHolder(@NonNull Holder h, int i) {

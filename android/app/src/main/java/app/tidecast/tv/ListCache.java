@@ -8,9 +8,9 @@ final class ListCache {
     static File dir; // set at start
     private static final int VERSION = 1;
 
-    private static File file(Profile p, String kind) { return new File(dir, "list-" + p.id + "-" + kind); }
+    private static File file(Source p, String kind) { return new File(dir, "list-" + p.id + "-" + kind); }
 
-    static List<Item> read(Profile p, String kind) {
+    static List<Item> read(Source p, String kind) {
         if (dir == null) return null;
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file(p, kind)), 65536))) {
             if (in.readInt() != VERSION) return null;
@@ -29,7 +29,7 @@ final class ListCache {
         } catch (IOException | RuntimeException e) { return null; } // missing or damaged: download instead
     }
 
-    static synchronized void write(Profile p, String kind, List<Item> list) {
+    static synchronized void write(Source p, String kind, List<Item> list) {
         if (dir == null || list.isEmpty()) return;
         File to = file(p, kind), part = new File(to.getPath() + ".part");
         try {
@@ -51,7 +51,7 @@ final class ListCache {
     }
     private static String clip(String s) { return s.length() > 4000 ? s.substring(0, 4000) : s; }
 
-    static void forget(Profile p) {
+    static void forget(Source p) {
         for (String k : new String[]{Item.LIVE, Item.MOVIES, Item.SERIES}) file(p, k).delete();
     }
 }

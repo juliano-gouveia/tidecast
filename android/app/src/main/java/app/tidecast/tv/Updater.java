@@ -20,8 +20,9 @@ import org.json.*;
  */
 final class Updater {
     private static final String LATEST = "https://api.github.com/repos/juliano-gouveia/tidecast/releases/latest";
-    private static final long EVERY = 12 * 3600_000L;
-    private static boolean busy;
+    private static boolean busy, due;
+    private static Activity front; // the screen that may show the offer; never the player
+    private static Release found;
 
     private static final class Release { String version, url, sha256, notes; long size; }
 
@@ -42,25 +43,50 @@ final class Updater {
         try { return i < p.length ? Integer.parseInt(p[i].replaceAll("\\D.*", "")) : 0; } catch (NumberFormatException e) { return 0; }
     }
 
+    private static int visible = -1; // screens on show; -1 before watching starts
+
+    /** Looks for an update every time Tidecast comes on screen, however that happened. */
+    static void watch(Application app) {
+        if (visible >= 0) return;
+        visible = 0;
+        app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityStarted(Activity a) { if (visible++ == 0) due = true; }
+            @Override public void onActivityStopped(Activity a) { visible = Math.max(0, visible - 1); }
+            @Override public void onActivityCreated(Activity a, android.os.Bundle b) { }
+            @Override public void onActivityResumed(Activity a) { }
+            @Override public void onActivityPaused(Activity a) { }
+            @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) { }
+            @Override public void onActivityDestroyed(Activity a) { }
+        });
+    }
+    static void resumed(Activity a) {
+        front = a;
+        if (found != null) { Release r = found; found = null; due = false; offer(a, r); }
+        else if (due) { due = false; if (App.prefs(a).getBoolean("updateOnOpen", true)) check(a, false); }
+    }
+    static void paused(Activity a) { if (front == a) front = null; }
+
     static void check(Activity a, boolean manual) {
-        SharedPreferences prefs = App.prefs(a);
-        long now = System.currentTimeMillis();
-        if (busy || (!manual && Math.abs(now - prefs.getLong("updateCheck", 0)) < EVERY)) return;
+        if (busy) return;
         busy = true;
-        prefs.edit().putLong("updateCheck", now).apply();
+        Context app = a.getApplicationContext();
         if (manual) say(a, "Checking for updates…");
         App.run(Updater::latest, (r, error) -> {
             busy = false;
-            if (a.isDestroyed() || a.isFinishing()) return;
-            if (error != null) { if (manual) say(a, "Could not check for updates. " + error); return; }
-            if (r == null || !newer(r.version, version(a))) { if (manual) say(a, "Tidecast is up to date."); return; }
+            if (error != null) { if (manual) say(app, "Could not check for updates. " + error); return; }
+            if (r == null || !newer(r.version, version(app))) { if (manual) say(app, "Tidecast is up to date."); return; }
+            Activity on = manual && !a.isDestroyed() && !a.isFinishing() ? a : front;
+            if (on != null) offer(on, r); else found = r;
+        });
+    }
+
+    private static void offer(Activity a, Release r) {
             AlertDialog d = new AlertDialog.Builder(a).setTitle("Tidecast " + r.version + " is available")
                     .setMessage(r.notes.isEmpty() ? "You have version " + version(a) + "." : r.notes)
                     .setPositiveButton("Update", (x, w) -> download(a, r)).setNegativeButton("Later", null).show();
             Button b = d.getButton(AlertDialog.BUTTON_POSITIVE);
             b.setFocusableInTouchMode(true);
             b.requestFocus();
-        });
     }
 
     private static Release latest() throws IOException, JSONException {
@@ -91,9 +117,9 @@ final class Updater {
     private static void download(Activity a, Release r) {
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
             new AlertDialog.Builder(a).setTitle("Allow Tidecast to update itself")
-                    .setMessage("Turn on Tidecast under \"Install unknown apps\", then come back and choose Check for updates.\n\nOn Fire TV this is in Settings, My Fire TV, Developer options.")
+                    .setMessage("Turn on Tidecast under \"Install unknown apps\", then come back here.\n\nOn Fire TV this is in Settings, My Fire TV, Developer options.")
                     .setPositiveButton("Open settings", (d, w) -> {
-                        App.prefs(a).edit().remove("updateCheck").apply(); // offer it again on return
+                        found = r; // offer it again on return
                         try { a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName()))); }
                         catch (ActivityNotFoundException | SecurityException e) { a.startActivity(new Intent(Settings.ACTION_SETTINGS)); }
                     }).setNegativeButton("Not now", null).show();

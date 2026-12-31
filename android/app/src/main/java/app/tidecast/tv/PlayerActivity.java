@@ -32,7 +32,7 @@ public final class PlayerActivity extends Activity {
     private TextView name, now, next, status;
     private Item item;
     private List<String> sources;
-    private int source, retries, tune;
+    private int source, retries, tune, seen;
     private boolean live;
     private volatile boolean played; // also read by the loading thread
     private long startAt;
@@ -56,7 +56,7 @@ public final class PlayerActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        if (App.provider == null || App.index >= App.queue.size()) { finish(); return; }
+        if (App.library == null || App.index >= App.queue.size()) { finish(); return; }
         item = App.queue.get(App.index);
         live = item.live();
         startAt = b != null ? b.getLong("at") : getIntent().getLongExtra("at", 0);
@@ -122,8 +122,8 @@ public final class PlayerActivity extends Activity {
     @Override protected void onSaveInstanceState(@NonNull Bundle b) { super.onSaveInstanceState(b); b.putLong("at", startAt); }
 
     private void play(Item i) {
-        item = i; source = 0; retries = 0;
-        sources = App.provider.sources(i);
+        item = i; source = 0; retries = 0; seen = 0;
+        sources = App.library.sources(i);
         tune++;
         showBanner();
         load();
@@ -189,16 +189,18 @@ public final class PlayerActivity extends Activity {
         if (live) { if (retries++ < 5) App.ui.postDelayed(retry, 1000); else status.setText("The channel stopped. OK tries again."); return; }
         App.savePosition(this, item, 0);
         startAt = 0;
-        if (App.index + 1 < App.queue.size()) play(App.queue.get(++App.index)); else finish();
+        if (App.who.next && App.index + 1 < App.queue.size()) play(App.queue.get(++App.index)); else finish();
     }
 
     /** Providers send old video first. Playing slightly fast works that off until close to live. */
     private void tick() {
         if (player == null) return;
         App.ui.postDelayed(tick, 500);
+        // Ten seconds counts as watching, so flicking past channels does not fill the history.
+        if (player.isPlaying() && ++seen == 20) App.watched(this, item.kind.equals(Item.EPISODE) && App.series != null ? App.series : item);
         if (!live) { if (player.isPlaying() && player.getCurrentPosition() / 500 % 20 == 0) remember(); return; }
         if (!player.isPlaying()) { spare.clear(); return; }
-        if (hls(sources.get(source))) return; // ExoPlayer manages the delay of HLS itself
+        if (hls(sources.get(source)) || !App.who.catchUp) return; // ExoPlayer manages the delay of HLS itself
         spare.add(player.getTotalBufferedDuration());
         if (spare.size() > 8) spare.poll();
         if (spare.size() < 8) return;
@@ -224,7 +226,7 @@ public final class PlayerActivity extends Activity {
         if (!live) return;
         int id = tune;
         Item i = item;
-        Provider p = App.provider;
+        Library p = App.library;
         App.run(() -> p.guide(i), (shows, error) -> {
             if (id != tune || isDestroyed()) return;
             if (error != null || shows.isEmpty()) { now.setText("No programme guide for this channel."); return; }

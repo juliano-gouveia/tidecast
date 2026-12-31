@@ -19,12 +19,12 @@ final class Provider {
     /** An error whose message is safe to show: it never contains the login or address. */
     static final class Problem extends IOException { Problem(String m) { super(m); } }
 
-    final Profile profile;
+    volatile Source source;
     private final Map<String, List<Item>> cache = new HashMap<>();
 
-    Provider(Profile p) { profile = p; }
+    Provider(Source p) { source = p; }
 
-    boolean xtream() { return "xtream".equals(profile.type); }
+    boolean xtream() { return "xtream".equals(source.type); }
 
     static String cleanServer(String s) throws Problem {
         s = s.trim();
@@ -69,7 +69,7 @@ final class Provider {
     private interface Reading<T> { T read(JsonReader r) throws IOException; }
 
     private <T> T api(String action, String extra, Reading<T> f) throws IOException {
-        String url = profile.server + "/player_api.php?username=" + Uri.encode(profile.user) + "&password=" + Uri.encode(profile.pass)
+        String url = source.server + "/player_api.php?username=" + Uri.encode(source.user) + "&password=" + Uri.encode(source.pass)
                 + (action == null ? "" : "&action=" + action) + extra;
         try (JsonReader r = new JsonReader(new InputStreamReader(open(url), StandardCharsets.UTF_8))) {
             r.setLenient(true);
@@ -120,12 +120,12 @@ final class Provider {
     volatile long freshAt = System.currentTimeMillis();
 
     /** Many providers hand out a playlist link that is really a login. A login gives more: series and a guide. */
-    static Profile loginFromLink(String link) {
+    static Source loginFromLink(String link) {
         try {
             Uri u = Uri.parse(link);
             String user = u.getQueryParameter("username"), pass = u.getQueryParameter("password");
             if (u.getPath() == null || !u.getPath().matches("(?i).*/(get|player_api)\\.php") || user == null || pass == null) return null;
-            Profile p = new Profile();
+            Source p = new Source();
             p.server = cleanServer(u.getScheme() + "://" + u.getEncodedAuthority() + u.getEncodedPath());
             p.user = user; p.pass = pass;
             return p;
@@ -133,7 +133,7 @@ final class Provider {
     }
 
     void connect() throws IOException {
-        if (!xtream()) { Map<String, List<Item>> all = readOther(); synchronized (this) { cache.putAll(all); } return; }
+        if (!xtream()) { for (Map.Entry<String, List<Item>> e : readOther().entrySet()) keep(e.getKey(), e.getValue()); return; }
         Map<String, String> user = new HashMap<>();
         api(null, "", r -> {
             r.beginObject();
@@ -154,7 +154,11 @@ final class Provider {
 
     /** The list if it is already in memory, else null. Never waits. */
     synchronized List<Item> peek(String kind) { return cache.get(kind); }
-    private synchronized void keep(String kind, List<Item> list) { cache.put(kind, list); }
+    private void keep(String kind, List<Item> list) {
+        String id = source.id;
+        for (Item i : list) { i.source = id; if (i.episodes != null) for (Item e : i.episodes) e.source = id; }
+        synchronized (this) { cache.put(kind, list); }
+    }
 
     private final Object liveLock = new Object(), movieLock = new Object(), seriesLock = new Object();
 
@@ -164,9 +168,9 @@ final class Provider {
             List<Item> have = peek(kind);
             if (have != null) return have;
             if (!xtream()) return new ArrayList<>();
-            List<Item> out = ListCache.read(profile, kind);
+            List<Item> out = ListCache.read(source, kind);
             if (out != null) freshAt = 0; // good enough to show now, but due a refresh
-            else { out = fetchKind(kind); ListCache.write(profile, kind, out); }
+            else { out = fetchKind(kind); ListCache.write(source, kind, out); }
             keep(kind, out);
             return out;
         }
@@ -178,7 +182,7 @@ final class Provider {
         else {
             List<String> kinds;
             synchronized (this) { kinds = new ArrayList<>(cache.keySet()); }
-            for (String k : kinds) { List<Item> l = fetchKind(k); keep(k, l); ListCache.write(profile, k, l); }
+            for (String k : kinds) { List<Item> l = fetchKind(k); keep(k, l); ListCache.write(source, k, l); }
         }
         freshAt = System.currentTimeMillis();
     }
@@ -231,7 +235,7 @@ final class Provider {
                     e.number = num(get(m, "episode_num"), 0);
                     e.name = get(m, "title");
                     if (e.name.isEmpty()) e.name = "Episode " + e.number;
-                    e.show = series.name;
+                    e.show = series.name; e.source = series.source;
                     if (!get(m, "container_extension").isEmpty()) e.ext = get(m, "container_extension");
                     out.add(e);
                 });
@@ -250,9 +254,9 @@ final class Provider {
     /** Addresses to try, best first. Raw TS comes first for live because it has less delay than HLS. */
     List<String> sources(Item i) {
         if (i.url != null) return Collections.singletonList(i.url);
-        String login = "/" + Uri.encode(profile.user) + "/" + Uri.encode(profile.pass) + "/" + Uri.encode(i.id) + ".";
-        if (i.live()) return Arrays.asList(profile.server + "/live" + login + "ts", profile.server + "/live" + login + "m3u8");
-        return Collections.singletonList(profile.server + (i.kind.equals(Item.MOVIES) ? "/movie" : "/series") + login + i.ext);
+        String login = "/" + Uri.encode(source.user) + "/" + Uri.encode(source.pass) + "/" + Uri.encode(i.id) + ".";
+        if (i.live()) return Arrays.asList(source.server + "/live" + login + "ts", source.server + "/live" + login + "m3u8");
+        return Collections.singletonList(source.server + (i.kind.equals(Item.MOVIES) ? "/movie" : "/series") + login + i.ext);
     }
 
     List<Show> guide(Item i) throws IOException {
@@ -291,9 +295,9 @@ final class Provider {
     private static final Pattern EPISODE = Pattern.compile("(?i)^(.*?)[\\s._-]*S(\\d{1,2})\\s*[._-]?\\s*E(\\d{1,4})");
 
     private Map<String, List<Item>> readOther() throws IOException {
-        if (profile.type.equals("stream")) return single();
-        if (profile.type.equals("tuner")) return readTuner();
-        HttpURLConnection c = connect(profile.url);
+        if (source.type.equals("stream")) return single();
+        if (source.type.equals("tuner")) return readTuner();
+        HttpURLConnection c = connect(source.url);
         String type = c.getContentType();
         // A link to one stream instead of a list is fine too.
         if (type != null && type.matches("(?i)video/(mp2t|mp4).*")) { c.disconnect(); return single(); }
@@ -309,9 +313,9 @@ final class Provider {
     /** One stream address as a single channel, or a movie if it is a video file. */
     private Map<String, List<Item>> single() {
         Item i = new Item();
-        boolean file = FILE.matcher(profile.url.split("[?#]")[0]).find();
+        boolean file = FILE.matcher(source.url.split("[?#]")[0]).find();
         i.kind = file ? Item.MOVIES : Item.LIVE;
-        i.url = profile.url; i.name = profile.name; i.group = "Channels";
+        i.url = source.url; i.name = source.name; i.group = "Channels";
         List<Item> one = new ArrayList<>(Collections.singletonList(i)), none = new ArrayList<>();
         return file ? lists(none, one, new ArrayList<>()) : lists(one, none, new ArrayList<>());
     }
@@ -319,7 +323,7 @@ final class Provider {
     /** HDHomeRun style network tuners publish their channels as JSON. */
     private Map<String, List<Item>> readTuner() throws IOException {
         List<Item> live = new ArrayList<>();
-        try (JsonReader r = new JsonReader(new InputStreamReader(open(profile.url), StandardCharsets.UTF_8))) {
+        try (JsonReader r = new JsonReader(new InputStreamReader(open(source.url), StandardCharsets.UTF_8))) {
             r.setLenient(true);
             each(r, m -> {
                 if (get(m, "URL").isEmpty() || !get(m, "DRM").replace("0", "").isEmpty()) return;

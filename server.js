@@ -18,6 +18,7 @@ const FILES = {
   '/': ['public/index.html', 'text/html'],
   '/app.js': ['public/app.js', 'text/javascript'],
   '/provider.js': ['public/provider.js', 'text/javascript'],
+  '/profiles.js': ['public/profiles.js', 'text/javascript'],
   '/player.js': ['public/player.js', 'text/javascript'],
   '/style.css': ['public/style.css', 'text/css'],
   '/icon.svg': ['public/icon.svg', 'image/svg+xml'],

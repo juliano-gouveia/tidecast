@@ -14,7 +14,7 @@ public final class SeriesActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Item s = App.series;
-        if (s == null || App.provider == null) { finish(); return; }
+        if (s == null || App.library == null) { finish(); return; }
         LinearLayout page = Ui.box(this, LinearLayout.VERTICAL);
         int pad = Ui.dp(this, 40);
         page.setPadding(pad, Ui.dp(this, 26), pad, 0);
@@ -29,7 +29,7 @@ public final class SeriesActivity extends Activity {
         body.addView(right, Ui.lp(0, Ui.FILL, 1));
         page.addView(body, Ui.lp(Ui.FILL, 0, 1));
         setContentView(page);
-        Provider p = App.provider;
+        Library p = App.library;
         App.run(() -> p.episodes(s), (list, error) -> {
             if (isDestroyed()) return;
             if (error != null || list.isEmpty()) { note.setText(error != null ? error : "No episodes listed."); return; }

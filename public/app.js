@@ -1,4 +1,5 @@
 import { Xtream, Playlist, cleanServer, loginFromLink } from '/provider.js';
+import { store, files, sources, saveSource, people, newProfile, saveProfile, upgrade, removeSource, deleteProfile, setCode, tryCode, openSource, Library } from '/profiles.js';
 import { Player } from '/player.js';
 
 // ---- helpers -----------------------------------------------------------
@@ -15,30 +16,13 @@ function h(tag, props = {}, ...kids) {
   el.append(...kids.flat().filter((x) => x != null && x !== false));
   return el;
 }
-const store = {
-  get(k, d) { try { return JSON.parse(localStorage.getItem('tidecast.' + k)) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('tidecast.' + k, JSON.stringify(v)); } catch { toast('Could not save: browser storage is full.'); } },
-  drop(k) { localStorage.removeItem('tidecast.' + k); },
-};
-// Uploaded playlists can be too large for localStorage.
-function files(mode, fn) {
-  return new Promise((ok, no) => {
-    const open = indexedDB.open('tidecast', 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('files');
-    open.onerror = () => no(open.error);
-    open.onsuccess = () => {
-      const tx = open.result.transaction('files', mode), rq = fn(tx.objectStore('files'));
-      tx.oncomplete = () => { open.result.close(); ok(rq.result); };
-      tx.onerror = () => no(tx.error);
-    };
-  });
-}
 let toastTimer;
 function toast(msg) {
   const t = $('#toast');
   t.textContent = msg; t.classList.add('on');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 4000);
 }
+store.onfull = () => toast('Could not save: browser storage is full.');
 const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const plain = (s) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
@@ -51,14 +35,17 @@ function art(item, cls) {
 
 // ---- state -------------------------------------------------------------
 const app = $('#app');
-let canConvert = false, profile, provider, tab = 'live', group = '', query = '', items = [], shown = [], current = null, player = null, cleanup = () => {};
-const favs = () => store.get('favs.' + profile.id, []);
-const resume = () => store.get('resume.' + profile.id, {});
+let canConvert = false, who, provider, tab = 'live', group = '', query = '', items = [], shown = [], current = null, player = null, cleanup = () => {};
+const favs = () => store.get('favs.' + who.id, []);
+const resume = () => store.get('resume.' + who.id, {});
 function toggleFav(item) {
   const all = favs(), i = all.indexOf(item.key);
   i < 0 ? all.push(item.key) : all.splice(i, 1);
-  store.set('favs.' + profile.id, all);
+  store.set('favs.' + who.id, all);
   return i < 0;
+}
+function watched(item) {
+  if (who?.recent) store.set('recent.' + who.id, [item.key, ...store.get('recent.' + who.id, []).filter((k) => k !== item.key)].slice(0, 60));
 }
 function favButton(item, after) {
   const on = favs().includes(item.key);
@@ -66,11 +53,74 @@ function favButton(item, after) {
     onclick: (e) => { e.stopPropagation(); e.currentTarget.setAttribute('aria-pressed', String(toggleFav(item))); after?.(); } }, '★');
 }
 
-// ---- playlists screen ----------------------------------------------------
-function profilesScreen(adding = false) {
-  leave();
-  profile = provider = null;
-  const saved = store.get('profiles', []);
+// ---- dialogs ---------------------------------------------------------------
+function sheet(title, ...body) {
+  const dlg = h('dialog', { class: 'small', 'aria-label': title }, h('div', { class: 'sheet-head' }, h('h2', {}, title), h('button', { class: 'quiet', type: 'button', onclick: () => dlg.close() }, 'Close')), h('div', { class: 'sheet-body' }, body));
+  dlg.addEventListener('close', () => dlg.remove());
+  app.append(dlg); dlg.showModal();
+  return dlg;
+}
+/** Asks for a line of text. The check may return a message to show, or null to finish. */
+function ask(title, props, check) {
+  const input = h('input', { 'aria-label': title, autocomplete: 'off', required: true, ...props }), msg = h('p', { class: 'form-error', role: 'alert' });
+  const dlg = sheet(title, h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const again = await check(input.value.trim());
+    if (again == null) return dlg.close();
+    msg.textContent = again; input.value = ''; input.focus();
+  } }, input, msg, h('button', { class: 'primary', type: 'submit' }, 'OK')));
+  input.focus();
+}
+const CODE = { type: 'password', inputMode: 'numeric', pattern: '[0-9]{4}', maxLength: 4, title: '4 digits' };
+/** Runs the action, asking for the code first if the profile has one. */
+function guard(p, title, ok) {
+  if (!p.hash) return ok();
+  ask(title, CODE, async (code) => { const bad = await tryCode(p, code); if (!bad) setTimeout(ok); return bad; });
+}
+const guardSettings = (ok) => who.askSettings ? guard(who, 'Code to change settings', ok) : ok();
+function chooseCode(ok) {
+  let first;
+  ask('Choose a 4 digit code', CODE, async (code) => {
+    if (!first) { first = code; return 'Enter it once more.'; }
+    if (first !== code) { first = null; return 'Those did not match. Choose a code.'; }
+    await ok(code); return null;
+  });
+}
+
+// ---- who is watching -----------------------------------------------------
+const brand = () => h('h1', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'Tidecast');
+function page(...kids) { leave(); app.className = 'welcome'; app.replaceChildren(h('main', {}, brand(), kids)); }
+function whoScreen() {
+  provider = null; who = null;
+  const all = people();
+  page(h('div', {}, h('h2', {}, all.length ? 'Who is watching?' : 'Welcome'), h('ul', { class: 'profiles' }, all.map((p) => h('li', {},
+    h('button', { class: 'profile', type: 'button', onclick: () => pick(p) }, h('strong', {}, p.name + (p.hash && p.askOpen ? '  🔒' : '')), h('small', {}, p.sources.length === 1 ? '1 source' : p.sources.length + ' sources')),
+    h('button', { class: 'quiet', type: 'button', 'aria-label': 'Delete ' + p.name, onclick: () => guard(p, 'Code for ' + p.name, () => remove(p)) }, 'Delete'))))),
+    h('button', { class: all.length ? 'quiet' : 'primary', type: 'button', onclick: () => ask('Name for the new profile', { maxLength: 40 }, (name) => { if (!name) return 'Enter a name.'; const p = newProfile(name); saveProfile(p); setTimeout(() => pick(p)); }) }, 'Add a profile'));
+}
+async function remove(p) {
+  if (!confirm(`Delete the profile "${p.name}", with its favourites, history and settings? Sources that no other profile uses are deleted too.`)) return;
+  await deleteProfile(p);
+  whoScreen();
+}
+const pick = (p) => p.askOpen ? guard(p, 'Code for ' + p.name, () => openWho(p)) : openWho(p);
+
+async function openWho(p, start = p.start) {
+  const have = provider?.on || [];
+  who = p; provider = null;
+  store.set('last', p.id);
+  if (!p.sources.length) return sourceScreen();
+  page(h('p', { class: 'loading' }, `Opening ${p.name}…`));
+  try { provider = await Library.open(p, have); } catch (e) {
+    if (who !== p) return;
+    return page(h('h2', {}, 'Could not open ' + p.name), h('p', { class: 'form-error' }, e.message), h('button', { class: 'primary', type: 'button', onclick: () => openWho(p) }, 'Try again'),
+      h('button', { class: 'quiet', type: 'button', onclick: () => guardSettings(settings) }, 'Settings'), h('button', { class: 'quiet', type: 'button', onclick: whoScreen }, 'Other profiles'));
+  }
+  if (who === p) enter(start);
+}
+
+// ---- adding a source --------------------------------------------------------
+function sourceScreen() {
   let type = 'xtream';
   const msg = h('p', { class: 'form-error', role: 'alert' });
   const fields = h('div', { class: 'fields' });
@@ -85,7 +135,8 @@ function profilesScreen(adding = false) {
       : [field('Playlist file', 'file', { required: true, type: 'file', accept: '.m3u,.m3u8,.txt' }), field('Guide address (optional)', 'epg', { type: 'url' })]));
   };
   const choice = (value, label) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: 'type', value, checked: value === type, onchange: () => { type = value; draw(); } }), h('span', {}, label));
-  const submit = h('button', { class: 'primary', type: 'submit' }, 'Add playlist');
+  const submit = h('button', { class: 'primary', type: 'submit' }, 'Add source');
+  const use = (id) => { who.sources.push(id); who.current = id; saveProfile(who); openWho(who); };
   const form = h('form', { onsubmit: async (e) => {
     e.preventDefault();
     const f = new FormData(form), v = (k) => String(f.get(k) || '').trim();
@@ -106,84 +157,138 @@ function profilesScreen(adding = false) {
       }
       else { p.epg = v('epg'); text = await f.get('file').text(); }
       p.name = v('name') || (type === 'file' ? f.get('file').name : type === 'tuner' ? 'TV tuner' : new URL(p.server || p.url).hostname);
-      const src = p.type === 'xtream' ? new Xtream(p) : new Playlist(p, text);
-      const info = await src.connect();
+      await (p.type === 'xtream' ? new Xtream(p) : new Playlist(p, text)).connect();
       if (type === 'file') await files('readwrite', (s) => s.put(text, p.id));
-      store.set('profiles', [...store.get('profiles', []), p]);
-      enter(p, src, info);
-    } catch (err) { msg.textContent = err.message; submit.disabled = false; submit.textContent = 'Add playlist'; }
+      const taken = sources().map((s) => s.name), base = p.name;
+      for (let n = 2; taken.includes(p.name); n++) p.name = `${base} ${n}`;
+      saveSource(p);
+      use(p.id);
+    } catch (err) { msg.textContent = err.message; submit.disabled = false; submit.textContent = 'Add source'; }
   } },
     h('fieldset', { class: 'choices' }, h('legend', {}, 'What do you want to add?'), choice('xtream', 'Login'), choice('url', 'Link'), choice('file', 'File'), choice('tuner', 'TV tuner'), choice('stream', 'One channel')),
     fields, msg, submit,
     h('p', { class: 'hint' }, 'Tidecast has no channels of its own. Logins are saved unencrypted in this browser, on this PC.'));
   draw();
-
-  const rows = saved.map((p) => h('li', {},
-    h('button', { class: 'profile', type: 'button', onclick: () => openProfile(p) }, h('strong', {}, p.name), h('small', {}, { xtream: 'Provider login', url: 'Playlist link', file: 'Playlist file', tuner: 'TV tuner', stream: 'One channel' }[p.type])),
-    h('button', { class: 'quiet', type: 'button', 'aria-label': `Remove ${p.name}`, onclick: async () => {
-      if (!confirm(`Remove "${p.name}" and its favourites from Tidecast?`)) return;
-      store.set('profiles', store.get('profiles', []).filter((x) => x.id !== p.id));
-      ['favs.', 'resume.'].forEach((k) => store.drop(k + p.id));
-      await files('readwrite', (s) => s.delete(p.id)).catch(() => {});
-      profilesScreen();
-    } }, 'Remove')));
-  const showForm = adding || !saved.length;
-  app.className = 'welcome';
-  app.replaceChildren(h('main', {},
-    h('h1', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'Tidecast'),
-    showForm ? form : h('div', {}, h('h2', {}, 'Your playlists'), h('ul', { class: 'profiles' }, rows)),
-    saved.length ? h('button', { class: 'quiet', type: 'button', onclick: () => profilesScreen(!showForm) }, showForm ? 'Back to your playlists' : 'Add another playlist') : null));
-}
-
-async function openProfile(p) {
-  app.className = 'welcome';
-  app.replaceChildren(h('main', {}, h('p', { class: 'loading' }, `Opening ${p.name}…`)));
-  try {
-    const src = p.type === 'xtream' ? new Xtream(p) : new Playlist(p, p.type === 'file' ? await files('readonly', (s) => s.get(p.id)) : undefined);
-    enter(p, src, await src.connect());
-  } catch (e) { profilesScreen(); toast(`${p.name}: ${e.message}`); }
+  // Sources of other profiles. If only profiles with a code have it, one of those codes is needed.
+  const others = sources().filter((s) => !who.sources.includes(s.id)).map((s) => {
+    const owners = people().filter((p) => p.sources.includes(s.id)), from = owners.find((p) => !p.hash) || owners[0];
+    return from && h('li', {}, h('button', { class: 'profile', type: 'button', onclick: () => guard(from, 'Code for ' + from.name, () => use(s.id)) }, h('strong', {}, s.name), h('small', {}, 'From ' + from.name + (from.hash ? '  🔒' : ''))));
+  }).filter(Boolean);
+  const back = who.sources.length ? () => openWho(who) : whoScreen;
+  page(h('h2', {}, 'Add a source for ' + who.name), others.length ? h('ul', { class: 'profiles' }, others) : null, form, h('button', { class: 'quiet', type: 'button', onclick: back }, 'Back'));
 }
 
 // ---- main shell ----------------------------------------------------------
-const TABS = { live: 'Live', movies: 'Movies', series: 'Series', favs: 'Favourites' };
-function enter(p, src, info) {
-  profile = p; provider = src; freshAt = Date.now();
-  store.set('last', p.id);
+const TABS = { live: 'Live', movies: 'Movies', series: 'Series', favs: 'Favourites', recent: 'Recent' };
+const shows = (k) => !(k in { movies: 1, series: 1, recent: 1 }) || who[k];
+function enter(start) {
   app.className = 'shell';
   app.replaceChildren(
     h('header', {},
       h('span', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'Tidecast'),
-      h('nav', { 'aria-label': 'Sections' }, Object.entries(TABS).map(([k, label]) => h('button', { type: 'button', 'data-tab': k, onclick: () => openTab(k) }, label))),
+      h('nav', { 'aria-label': 'Sections' }, Object.entries(TABS).filter(([k]) => shows(k)).map(([k, label]) => h('button', { type: 'button', 'data-tab': k, onclick: () => openTab(k) }, label))),
       h('input', { id: 'search', type: 'search', placeholder: 'Search', 'aria-label': 'Search this section', oninput: (e) => { query = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(filter, 150); } }),
-      h('button', { id: 'refresh', class: 'quiet', type: 'button', title: 'Channels, movies and series also refresh by themselves every 6 hours', onclick: () => refresh(true) }, 'Refresh'),
-      h('button', { class: 'quiet', type: 'button', title: info.expires ? `Account ends ${new Date(info.expires).toLocaleDateString()}` : 'Switch playlist', onclick: () => { store.drop('last'); profilesScreen(); } }, p.name)),
+      h('button', { id: 'source', class: 'quiet', type: 'button', onclick: sourceMenu }, provider.title),
+      h('button', { class: 'quiet', type: 'button', onclick: () => guardSettings(settings) }, 'Settings'),
+      h('button', { class: 'quiet', type: 'button', title: 'Switch profile', onclick: whoScreen }, who.name)),
     h('div', { id: 'view' }));
-  openTab('live');
+  problem();
+  openTab(shows(start) ? start : 'live');
 }
+function problem() { if (provider?.problem) toast(provider.problem); if (provider) provider.problem = ''; }
+function sourceMenu() {
+  const go = (label, fn, on) => h('li', {}, h('button', { class: 'profile', type: 'button', onclick: () => { dlg.close(); fn(); } }, h('strong', {}, (on ? '✓ ' : '') + label)));
+  const pickSource = (change) => () => { Object.assign(who, change); saveProfile(who); openWho(who, tab); };
+  const mine = sources().filter((s) => who.sources.includes(s.id)), many = mine.length > 1;
+  const dlg = sheet('Sources', h('ul', { class: 'profiles' },
+    many && mine.map((s) => go(s.name, pickSource({ merge: false, current: s.id }), !who.merge && provider.on[0].p.id === s.id)),
+    many && go('All sources, merged', pickSource({ merge: true }), who.merge),
+    go('Refresh lists now', () => refresh(true)),
+    go('Add a source', () => guardSettings(sourceScreen))));
+}
+
+// ---- settings ----------------------------------------------------------------
+function settings() {
+  const p = who, body = h('div', { class: 'settings' });
+  let changed = false;
+  const keep = () => { saveProfile(p); changed = true; draw(); };
+  const row = (label, ...right) => h('div', { class: 'set' }, h('span', {}, label), right);
+  const button = (label, fn) => h('button', { class: 'quiet', type: 'button', onclick: fn }, label);
+  const toggle = (label, k) => h('label', { class: 'set' }, h('span', {}, label), h('input', { type: 'checkbox', checked: p[k], onchange: (e) => { p[k] = e.target.checked; if (!shows(p.start)) p.start = 'live'; keep(); } }));
+  const select = (label, value, options, fn) => h('label', { class: 'set' }, h('span', {}, label), h('select', { onchange: (e) => fn(e.target.value) }, options.map(([v, t]) => h('option', { value: String(v), selected: String(v) === String(value) }, t))));
+  const draw = () => {
+    const at = dlg?.scrollTop;
+    body.replaceChildren(
+      h('h3', {}, 'Sources'),
+      ...sources().filter((s) => p.sources.includes(s.id)).map((s) => row(s.name, button('Hide categories', () => categories(s, () => { changed = true; })),
+        button('Rename', () => ask('Name of this source', { value: s.name, maxLength: 60 }, (name) => { if (!name) return 'Enter a name.'; saveSource({ ...s, name }); keep(); })),
+        button('Remove', async () => { if (confirm(`Remove "${s.name}" from ${p.name}, with its favourites here?`)) { await removeSource(p, s.id); keep(); } }))),
+      row('', button('Add a source', () => { changed = false; dlg.close(); sourceScreen(); })),
+      toggle('Merge sources into one list', 'merge'),
+      h('h3', {}, 'Watching'),
+      toggle('Recently watched', 'recent'),
+      row('', button('Clear recently watched', () => { if (confirm('Clear the recently watched list of ' + p.name + '?')) { store.drop('recent.' + p.id); changed = true; toast('Cleared.'); } })),
+      toggle('Show Movies', 'movies'), toggle('Show Series', 'series'),
+      select('Start with', p.start, Object.entries(TABS).filter(([k]) => k !== 'recent' && shows(k)), (v) => { p.start = v; keep(); }),
+      toggle('Sort lists A to Z', 'sort'), toggle('Play the next episode automatically', 'next'),
+      select('Refresh lists', store.get('refreshHours', 6), [[3, 'Every 3 hours'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Every 24 hours'], [0, 'Only when asked']], (v) => store.set('refreshHours', Number(v))),
+      h('h3', {}, 'Profile and code'),
+      row('Name: ' + p.name, button('Change', () => ask('Name of this profile', { value: p.name, maxLength: 40 }, (name) => { if (!name) return 'Enter a name.'; p.name = name; keep(); }))),
+      row('Code: ' + (p.hash ? 'on' : 'none'), button(p.hash ? 'Change' : 'Set a code', () => chooseCode(async (code) => { if (!p.hash) p.askOpen = true; await setCode(p, code); keep(); })),
+        p.hash && button('Remove', () => guard(p, 'Enter the current code', async () => { await setCode(p, null); keep(); }))),
+      ...(p.hash ? [toggle('Ask for the code to open this profile', 'askOpen'), toggle('Ask for the code to change its settings and sources', 'askSettings')] : []),
+      toggle('Open this profile without asking who is watching', 'auto'),
+      h('p', { class: 'hint' }, 'Codes keep children out, not experts: someone who knows browsers well can get around them on a PC. A lost code cannot be looked up.'));
+    if (dlg) dlg.scrollTop = at;
+  };
+  let dlg;
+  draw();
+  dlg = sheet('Settings for ' + p.name, body);
+  dlg.addEventListener('close', () => { if (changed) openWho(p, provider ? tab : p.start); });
+}
+/** Ticked categories are shown, the others are hidden from this profile. */
+async function categories(s, after) {
+  const p = who, KIND = { live: 'Channels', movies: 'Movies', series: 'Series' }, body = h('div', {}, h('p', { class: 'hint' }, 'Loading categories…'));
+  sheet('Categories in ' + s.name, body);
+  try {
+    const src = provider?.on.find((x) => x.p.id === s.id) || await openSource(s);
+    const groups = {};
+    for (const k in KIND) groups[k] = [...new Set((await src.load(k)).map((i) => i.group))];
+    const hidden = new Set(store.get('hidden.' + p.id, [])), save = () => { store.set('hidden.' + p.id, [...hidden]); after(); };
+    const id = (k, g) => `${s.id}|${k}|${g}`;
+    const draw = () => body.replaceChildren(h('p', { class: 'hint' }, 'Untick what ' + p.name + ' should not see.'), ...Object.keys(KIND).filter((k) => groups[k].length).map((k) => {
+      const any = groups[k].some((g) => !hidden.has(id(k, g)));
+      return h('fieldset', { class: 'cats' }, h('legend', {}, KIND[k], h('button', { class: 'quiet', type: 'button', onclick: () => { for (const g of groups[k]) any ? hidden.add(id(k, g)) : hidden.delete(id(k, g)); save(); draw(); } }, any ? 'Hide all' : 'Show all')),
+        groups[k].map((g) => h('label', {}, h('input', { type: 'checkbox', checked: !hidden.has(id(k, g)), onchange: (e) => { e.target.checked ? hidden.delete(id(k, g)) : hidden.add(id(k, g)); save(); } }), h('span', {}, g))));
+    }));
+    draw();
+  } catch (e) { body.replaceChildren(h('p', { class: 'form-error' }, e.message)); }
+}
+
 // ---- refreshing ------------------------------------------------------------
-const REFRESH_EVERY = 6 * 3600e3;
-let freshAt = 0, refreshing = false;
+const refreshEvery = () => store.get('refreshHours', 6) * 3600e3;
+let refreshing = false, notBefore = 0;
 async function refresh(manual) {
   if (refreshing || !provider) return;
   refreshing = true;
-  const src = provider, button = $('#refresh');
-  button.disabled = true; button.textContent = 'Refreshing…';
+  const src = provider, button = $('#source');
+  button.textContent = 'Refreshing…';
   try {
     await src.refresh();
     if (src !== provider) return;
-    freshAt = Date.now();
     await showFresh(manual);
+    problem();
     if (manual) toast('Lists are up to date.');
   } catch (e) {
     if (src !== provider) return;
-    freshAt = Date.now() - REFRESH_EVERY + 15 * 60e3; // try again in 15 minutes
+    notBefore = Date.now() + 15 * 60e3; // keep the old lists, try again later
     if (manual) toast('Could not refresh. ' + e.message);
-  } finally { refreshing = false; button.disabled = false; button.textContent = 'Refresh'; }
+  } finally { refreshing = false; button.textContent = src.title; }
 }
 /** Swaps the new lists in without stopping what is playing or losing the user's place. */
 async function showFresh(manual) {
   const list = $('.channels') || $('.posters');
-  if (tab === 'favs' || !list) { if (!$('dialog') && (manual || !list)) await openTab(tab); return; }
+  if (tab === 'favs' || tab === 'recent' || !list) { if (!$('dialog') && (manual || !list)) await openTab(tab); return; }
   if (tab !== 'live' && !manual && list.scrollTop > 0) return; // shown the next time this section opens
   const fresh = await provider.load(tab), at = list.scrollTop, side = $('.groups').scrollTop;
   if (!list.isConnected || !fresh.length) return;
@@ -194,10 +299,11 @@ async function showFresh(manual) {
   filter();
   if (tab === 'live') list.scrollTop = at;
 }
-setInterval(() => { if (provider && Date.now() - freshAt > REFRESH_EVERY) refresh(false); }, 60e3);
+setInterval(() => { if (provider && refreshEvery() && Date.now() > notBefore && Date.now() - provider.freshAt > refreshEvery()) refresh(false); }, 60e3);
 
 let searchTimer, loadId = 0;
-function leave() { cleanup(); cleanup = () => {}; player?.stop(); player = null; current = null; $('dialog')?.remove(); }
+let saveNow = () => {}; // keeps the place in what is playing when its window is taken away
+function leave() { saveNow(); saveNow = () => {}; cleanup(); cleanup = () => {}; player?.stop(); player = null; current = null; $('dialog')?.remove(); }
 
 async function openTab(name) {
   leave();
@@ -206,16 +312,12 @@ async function openTab(name) {
   const id = ++loadId, view = $('#view');
   view.className = ''; view.replaceChildren(h('p', { class: 'loading' }, `Loading ${TABS[name].toLowerCase()}…`));
   try {
-    if (name === 'favs') {
-      const keys = new Set(favs());
-      const kinds = ['live', 'movies', 'series'].filter((k) => [...keys].some((x) => x.startsWith(k + ':')));
-      items = (await Promise.all(kinds.map((k) => provider.load(k)))).flat().filter((i) => keys.has(i.key));
-    } else items = await provider.load(name);
+    items = name === 'favs' ? await provider.find(favs()) : name === 'recent' ? await provider.find(store.get('recent.' + who.id, []), true) : await provider.load(name);
     if (id !== loadId || !provider) return;
-    if (!items.length) return view.replaceChildren(h('p', { class: 'empty' }, name === 'favs' ? 'Nothing here yet. Press ★ on a channel, movie or series to keep it here.' : `This playlist has no ${name === 'live' ? 'live channels' : name}.`));
+    if (!items.length) return view.replaceChildren(h('p', { class: 'empty' }, name === 'favs' ? 'Nothing here yet. Press ★ on a channel, movie or series to keep it here.' : name === 'recent' ? 'Nothing here yet. What you watch shows up here.' : `There are no ${name === 'live' ? 'live channels' : name} here.`));
     name === 'live' ? liveView(view) : gridView(view);
     // Have movies and series ready before they are asked for. A failure is retried when the tab opens.
-    if (name === 'live') { const p = provider; p.load('movies').catch(() => {}).then(() => p.load('series')).catch(() => {}); }
+    if (name === 'live') { const p = provider; (who.movies ? p.load('movies') : Promise.resolve()).catch(() => {}).then(() => who?.series && p.load('series')).catch(() => {}); }
   } catch (e) {
     if (id === loadId) view.replaceChildren(h('div', { class: 'empty' }, h('p', {}, e.message), h('button', { class: 'primary', type: 'button', onclick: () => openTab(name) }, 'Try again')));
   }
@@ -223,13 +325,21 @@ async function openTab(name) {
 
 function groupList() {
   const counts = new Map();
+  const canHide = ['live', 'movies', 'series'].includes(tab);
   for (const i of items) counts.set(i.group, (counts.get(i.group) || 0) + 1);
   const row = (value, label, n) => h('button', { type: 'button', 'data-group': value, 'data-on': value === group, onclick: (e) => {
     group = value;
     for (const b of e.currentTarget.parentNode.children) b.toggleAttribute('data-on', b === e.currentTarget);
     filter();
-  } }, h('span', {}, label), h('small', {}, n.toLocaleString()));
+  }, oncontextmenu: (e) => { if (value && canHide) { e.preventDefault(); hideGroup(value); } }, title: value && canHide ? 'Right-click to hide this category' : null }, h('span', {}, label), h('small', {}, n.toLocaleString()));
   return h('div', { class: 'groups', role: 'group', 'aria-label': 'Categories' }, row('', 'Everything', items.length), [...counts].map(([g, n]) => row(g, g, n)));
+}
+function hideGroup(g) {
+  guardSettings(() => {
+    if (!confirm(`Hide "${g}" for ${who.name}? You can show it again in Settings, under Hide categories.`)) return;
+    store.set('hidden.' + who.id, [...new Set([...store.get('hidden.' + who.id, []), ...provider.on.map((p) => `${p.p.id}|${tab}|${g}`)])]);
+    openWho(who, tab);
+  });
 }
 let render = () => {};
 function filter() {
@@ -277,7 +387,7 @@ function liveView(view) {
     const focusKey = document.activeElement?.closest?.('.row')?.dataset.key;
     inner.style.height = shown.length * ROW + 'px';
     inner.replaceChildren(...shown.slice(from, to).map((item, n) => {
-      const row = h('div', { class: 'row', 'data-key': item.key, 'data-on': item.key === current?.key }, h('button', { class: 'open', type: 'button', onclick: () => tune(item) }, art(item, 'logo'), h('span', {}, item.name)), favButton(item));
+      const row = h('div', { class: 'row', 'data-key': item.key, 'data-on': item.key === current?.key }, h('button', { class: 'open', type: 'button', onclick: () => tune(item) }, art(item, 'logo'), h('span', {}, item.name, provider.merged && h('small', {}, item.from))), favButton(item));
       row.style.top = (from + n) * ROW + 'px';
       return row;
     }));
@@ -288,7 +398,7 @@ function liveView(view) {
   let raf; scroller.onscroll = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); };
   const ro = new ResizeObserver(paint); ro.observe(scroller);
 
-  let guideTimer;
+  let guideTimer, seen;
   async function showGuide(item) {
     clearTimeout(guideTimer);
     let shows = [], note = 'No programme guide for this channel.';
@@ -306,6 +416,7 @@ function liveView(view) {
     current = item; paint();
     info.replaceChildren(h('div', { class: 'title' }, h('h2', {}, item.name), fixButton(p) || ''), h('div', { class: 'guide' }, h('p', { class: 'hint' }, 'Loading guide…')));
     p.play(provider.sources(item), { live: true });
+    clearTimeout(seen); seen = setTimeout(() => { if (current === item && box.dataset.state === 'playing') watched(item); }, 10000);
     showGuide(item);
   }
   const keys = (e) => {
@@ -318,7 +429,7 @@ function liveView(view) {
     } else if (e.key.toLowerCase() === 'f' && current) document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen();
   };
   document.addEventListener('keydown', keys);
-  cleanup = () => { clearTimeout(guideTimer); ro.disconnect(); document.removeEventListener('keydown', keys); };
+  cleanup = () => { clearTimeout(guideTimer); clearTimeout(seen); ro.disconnect(); document.removeEventListener('keydown', keys); };
   filter();
 }
 
@@ -342,24 +453,27 @@ function details(item) {
   const body = h('div', { class: 'sheet-body' }, h('p', { class: 'hint' }, 'Loading…'));
   const dlg = h('dialog', { 'aria-label': item.name });
   let save = () => {}, saver;
+  saveNow = () => { save(); clearInterval(saver); };
   dlg.addEventListener('close', () => { save(); clearInterval(saver); player?.stop(); player = null; dlg.remove(); });
   dlg.append(h('div', { class: 'sheet-head' }, h('h2', {}, item.name), favButton(item), h('button', { class: 'quiet', type: 'button', onclick: () => dlg.close() }, 'Close')), body);
   app.append(dlg); dlg.showModal();
 
   const watch = (it, queue = []) => {
     save(); clearInterval(saver); player?.stop();
+    let counted = false;
     const { box, video, p } = stage(); player = p;
     const live = it.kind === 'live', at = resume()[it.key] || 0;
     save = () => {
+      if (!counted && player === p && box.dataset.state === 'playing' && p.position >= 5) { counted = true; watched(item); }
       if (live || player !== p || p.position < 10) return;
       const all = resume(), done = video.duration && isFinite(video.duration) && p.position > video.duration * 0.95;
       delete all[it.key];
       if (!done) all[it.key] = Math.floor(p.position);
-      store.set('resume.' + profile.id, Object.fromEntries(Object.entries(all).slice(-300)));
+      store.set('resume.' + who.id, Object.fromEntries(Object.entries(all).slice(-300)));
     };
     saver = setInterval(save, 10000);
     const next = queue[queue.indexOf(it) + 1];
-    video.onended = () => { if (live) return; save(); if (next) watch(next, queue); };
+    video.onended = () => { if (live) return; save(); if (next && who.next) watch(next, queue); };
     body.replaceChildren(box, h('div', { class: 'title' }, h('h3', {}, it.name), fixButton(p) || '',
       next && h('button', { class: 'quiet', type: 'button', onclick: () => watch(next, queue) }, 'Next episode'),
       !live && h('button', { class: 'quiet', type: 'button', onclick: () => { save(); clearInterval(saver); p.stop(); player = null; info(); } }, 'Back to details')));
@@ -388,5 +502,7 @@ function details(item) {
 
 // ---- start ---------------------------------------------------------------
 canConvert = await fetch('/status').then((r) => r.json()).then((s) => s.ffmpeg).catch(() => false);
-const last = store.get('profiles', []).find((p) => p.id === store.get('last'));
-last ? openProfile(last) : profilesScreen();
+upgrade();
+const everyone = people(), last = everyone.length === 1 ? everyone[0] : everyone.find((p) => p.auto && p.id === store.get('last'));
+whoScreen();
+if (last) pick(last);

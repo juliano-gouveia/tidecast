@@ -1,0 +1,10 @@
+node_modules/
+firetv-backup/
+.claude/
+*.apk
+*.jks
+*.keystore
+keystore.properties
+local.properties
+.gradle/
+build/

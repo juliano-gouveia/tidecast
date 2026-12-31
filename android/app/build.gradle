@@ -1,0 +1,21 @@
+plugins { id 'com.android.application' }
+def keys = new Properties()
+def keyFile = rootProject.file('keystore.properties')
+if (keyFile.exists()) keyFile.withInputStream { keys.load(it) }
+android {
+    namespace = 'app.tidecast.tv'
+    compileSdk = 36
+    buildToolsVersion = '36.0.0'
+    defaultConfig { applicationId = 'app.tidecast.tv'; minSdk = 23; targetSdk = 34; versionCode = (findProperty('code') ?: 2) as int; versionName = findProperty('ver') ?: '1.1' }
+    signingConfigs { own { if (keyFile.exists()) { storeFile = rootProject.file('tidecast.jks'); storePassword = keys.password; keyAlias = 'tidecast'; keyPassword = keys.password } } }
+    buildTypes { release { minifyEnabled = false; if (keyFile.exists()) signingConfig = signingConfigs.own } }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    lint { checkReleaseBuilds = false }
+}
+dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.11.2'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.2'
+    implementation 'androidx.media3:media3-ui:1.11.2'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+    implementation 'com.github.bumptech.glide:glide:4.16.0'
+}

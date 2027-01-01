@@ -8,8 +8,8 @@ An open source IPTV player for Fire TV, Android TV and your computer. It is only
 
 | | |
 |---|---|
-| ![Live TV with the channel playing behind the tiles](docs/live.jpg) | ![Movies](docs/movies.jpg) |
-| ![The menu in the Glass theme](docs/menu.jpg) | ![The PIN wheel](docs/pin.jpg) |
+| ![A category of channels](docs/live.jpg) | ![Movies](docs/movies.jpg) |
+| ![The settings](docs/settings.jpg) | ![The PIN wheel](docs/pin.jpg) |
 
 The pictures show the TV app with made-up titles and artwork from the test provider in this repository. The computer version has a different layout.
 

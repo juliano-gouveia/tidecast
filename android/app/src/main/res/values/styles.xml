@@ -27,16 +27,16 @@
         <item name="android:colorAccent">#ffffff</item>
         <item name="android:textColorPrimary">#ffffff</item>
     </style>
-    <style name="App.Contrast">
-        <item name="android:windowBackground">@color/contrast</item>
-        <item name="android:colorBackground">@color/contrast</item>
-        <item name="android:colorBackgroundFloating">#1c1c1c</item>
-        <item name="android:colorAccent">#ffe100</item>
-        <item name="android:textColorPrimary">#ffffff</item>
+    <style name="App.Light">
+        <item name="android:windowBackground">@color/light</item>
+        <item name="android:colorBackground">@color/light</item>
+        <item name="android:colorBackgroundFloating">#ffffff</item>
+        <item name="android:colorAccent">#d9401f</item>
+        <item name="android:textColorPrimary">#16141a</item>
     </style>
     <color name="bg">#000000</color>
     <color name="accent">#FFFFFF</color>
     <color name="black">#000000</color>
     <color name="glass">#0a0a0e</color>
-    <color name="contrast">#000000</color>
+    <color name="light">#f3f1ef</color>
 </resources>

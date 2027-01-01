@@ -64,11 +64,12 @@ public final class SourceActivity extends Activity {
         TextView add = Ui.action(this, "Add source", 0, v -> submit());
         add.setMinHeight(Ui.dp(this, 44));
         put(form, add);
-        put(form, message = Ui.text(this, "", 15, 0xFFFFB59A));
+        put(form, message = Ui.text(this, "", 15, Ui.day() ? 0xFFB3261E : 0xFFFFB59A));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
         page.addView(scroll, Ui.lp(0, Ui.FILL, 1.2f));
         setContentView(page);
+        Splash.carry(this, null, null);
         choose(0);
         kindButtons[0].requestFocus();
     }

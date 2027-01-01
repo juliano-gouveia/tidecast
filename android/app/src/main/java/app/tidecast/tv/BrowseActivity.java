@@ -1,27 +1,31 @@
 package app.tidecast.tv;
 
 import android.app.*;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.*;
 import android.widget.*;
 import java.text.Normalizer;
 import java.util.*;
+import java.util.concurrent.*;
 
-/** The main screen: a picture that fills it, rows at its foot, and the menu at the left. */
+/** The main screen: the sections along the top and rows of cards below. The highlighted card opens up. */
 public final class BrowseActivity extends Activity implements Rows.Host {
     static final String SEARCH = "search", HOME = "home", FAVS = "favs";
     private static final String CONTINUE = "continue";
     private String tab = HOME;
     private String group, kind; // the category that fills the screen, or null while the rows show
     Stage stage;
-    SideMenu menu;
+    TopBar menu;
+    private Spot spot;
     private Rows rows;
     private Grid grid;
     private TextView where, note;
     private EditText search;
     private Ui.Theme dressed; // the theme this screen was drawn in
     private boolean refreshing, untouched = true;
+    private boolean filling; // a section was opened and not all of its rows are there
     private Library preloaded;
     private long notBefore;
     private int loadId;
@@ -32,37 +36,36 @@ public final class BrowseActivity extends Activity implements Rows.Host {
         dressed = Ui.theme;
         super.onCreate(b);
         if (App.library == null) { finish(); return; }
+        getWindow().setBackgroundDrawable(null); // the stage covers all of it
         FrameLayout page = new FrameLayout(this);
         page.addView(stage = new Stage(this), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
         page.addView(rows = new Rows(this, this), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
         FrameLayout.LayoutParams gp = new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL);
         gp.topMargin = Ui.dp(this, 142);
+        FrameLayout.LayoutParams op = new FrameLayout.LayoutParams(Ui.FILL, Ui.WRAP);
+        op.leftMargin = Ui.dp(this, Rows.SIDE);
+        page.addView(spot = new Spot(this, rows, stage), op);
         page.addView(grid = new Grid(this), gp);
-        search = Ui.search(this, "Channels, movies and series", searchSoon, () -> { if (!rows.rows().isEmpty()) { rows.home(); rows.requestFocus(); } });
-        search.setTextSize(30);
+        search = Ui.search(this, "Channels, movies and series", searchSoon, () -> { if (!rows.rows().isEmpty()) { rows.home(); enter(); } });
+        search.setTextSize(26);
         search.setTypeface(android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.NORMAL));
-        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(Ui.dp(this, 848), Ui.WRAP);
-        sp.topMargin = Ui.dp(this, 64); sp.leftMargin = Ui.dp(this, 56);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(Ui.dp(this, 880), Ui.WRAP);
+        sp.topMargin = Ui.dp(this, 66); sp.leftMargin = Ui.dp(this, Rows.SIDE);
         page.addView(search, sp);
         note = Ui.text(this, "", 19, Ui.DIM);
         note.setGravity(Gravity.CENTER);
         note.setLineSpacing(0, 1.25f);
         page.addView(note, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
         where = Ui.strong(this, "", 15);
-        where.setShadowLayer(8, 0, 1, 0x99000000);
-        Ui.icon(where, R.drawable.back);
+        if (!Ui.day()) where.setShadowLayer(8, 0, 1, 0x99000000);
+        where.setTextColor(Ui.DIM);
         where.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout.LayoutParams wp = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP);
-        wp.leftMargin = Ui.dp(this, 36); wp.topMargin = Ui.dp(this, 28);
+        wp.leftMargin = Ui.dp(this, Rows.SIDE); wp.topMargin = Ui.dp(this, 70);
         page.addView(where, wp);
-        ImageView badge = Ui.badge(this);
-        if (badge != null) {
-            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(Ui.dp(this, 60), Ui.dp(this, 60), Gravity.TOP | Gravity.RIGHT);
-            bp.topMargin = Ui.dp(this, 26); bp.rightMargin = Ui.dp(this, 48);
-            page.addView(badge, bp);
-        }
-        page.addView(menu = new SideMenu(this), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        page.addView(menu = new TopBar(this), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
         setContentView(page);
+        Splash.carry(this, () -> filling || !rows.settled(), () -> { if (hasWindowFocus()) Updater.resumed(this); });
         show(App.who.start);
     }
 
@@ -88,7 +91,7 @@ public final class BrowseActivity extends Activity implements Rows.Host {
             return;
         }
         int id = ++loadId;
-        rows.forget(); stage.show(null);
+        rows.forget(); spot.show(null, null);
         group = null;
         lay();
         note.setText("Loading…");
@@ -126,34 +129,42 @@ public final class BrowseActivity extends Activity implements Rows.Host {
         untouched = true;
         menu.close();
         rows.forget();
-        stage.show(null);
+        spot.show(null, null);
         App.ui.removeCallbacks(searchSoon);
         lay();
         if (name.equals(SEARCH)) { search.setText(""); App.ui.removeCallbacks(searchSoon); note.setText("Results show up here as you type."); search.requestFocus(); search.performClick(); warm(); return; }
-        note.setText("Loading…");
+        filling = true;
+        boolean ready = true;
+        for (String k : name.equals(HOME) || name.equals(FAVS) ? kinds(App.who) : Collections.singletonList(name)) ready &= App.library.peek(k) != null;
+        if (!ready) note.setText("Loading…");
         build();
     }
-    private static String label(String tab) { return tab.equals(SEARCH) ? "Search" : tab.equals(HOME) ? "Home" : tab.equals(FAVS) ? "My List" : tab.equals(Item.LIVE) ? "Live TV" : tab.equals(Item.MOVIES) ? "Movies" : "Series"; }
+    static String label(String tab) { return tab.equals(SEARCH) ? "Search" : tab.equals(HOME) ? "Home" : tab.equals(FAVS) ? "My List" : tab.equals(Item.LIVE) ? "Live TV" : tab.equals(Item.MOVIES) ? "Movies" : "Series"; }
 
     /** Shows the parts that are used now. */
     private void lay() {
         boolean find = tab.equals(SEARCH), wall = group != null;
         grid.setVisibility(wall ? View.VISIBLE : View.GONE);
         rows.setVisibility(wall ? View.GONE : View.VISIBLE);
-        stage.setVisibility(find && !wall ? View.GONE : View.VISIBLE);
+        spot.setTranslationX(wall ? -100000 : 0);
+        menu.draw();
         stage.grid(wall);
         search.setVisibility(find && !wall ? View.VISIBLE : View.GONE);
-        where.setText(wall ? label(kind) + "   ·   " + (group.isEmpty() ? "Everything" : Names.tidy(group)) : label(tab));
+        where.setText(wall ? label(kind) + "   ·   " + (group.isEmpty() ? "Everything" : Names.tidy(group)) : "");
         note.setText("");
         FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) rows.getLayoutParams();
-        p.topMargin = Ui.dp(this, find ? 142 : Stage.LINE);
+        p.topMargin = Ui.dp(this, find ? 132 : 68);
         rows.setLayoutParams(p);
+        FrameLayout.LayoutParams o = (FrameLayout.LayoutParams) spot.getLayoutParams();
+        o.topMargin = p.topMargin + Ui.dp(this, Rows.HEAD);
+        spot.setLayoutParams(o);
     }
 
     /** Fills the screen with one category. */
     void browse(String kind, String group) {
         this.kind = kind; this.group = group;
         List<Item> all = App.library.peek(kind);
+        spot.show(null, null);
         lay();
         grid.show(kind, all == null ? new ArrayList<>() : in(all, group));
         if (grid.isEmpty()) note.setText("There is nothing in this category.");
@@ -168,13 +179,12 @@ public final class BrowseActivity extends Activity implements Rows.Host {
     private void leaveGrid() {
         group = null;
         lay();
-        stage.show(null);
         rows.requestFocus();
         again();
         rows.tell();
     }
 
-    private static List<String> kinds(Profile p) {
+    static List<String> kinds(Profile p) {
         List<String> k = new ArrayList<>();
         k.add(Item.LIVE);
         if (p.movies) k.add(Item.MOVIES);
@@ -191,28 +201,57 @@ public final class BrowseActivity extends Activity implements Rows.Host {
         App.run(() -> {
             Map<String, List<Item>> have = new HashMap<>();
             String problem = null;
+            List<Rows.Row> early = early(p, at);
+            if (early != null) { post(id, early, false, null); return null; }
             for (String k : need) { List<Item> l = p.peek(k); if (l != null) have.put(k, l); }
             for (String k : need) {
                 if (id != loadId) return null;
-                if (!have.isEmpty()) post(id, make(at, p, have), true, null);
+                if (!have.isEmpty() && !have.keySet().containsAll(need)) post(id, make(this, at, p, have, have.keySet().containsAll(need)), true, null);
                 if (have.containsKey(k)) continue;
                 try { have.put(k, p.load(k)); } catch (Provider.Problem e) { problem = e.getMessage(); }
             }
-            post(id, make(at, p, have), false, have.isEmpty() ? problem : null);
+            post(id, make(this, at, p, have, true), false, have.isEmpty() ? problem : null);
             return null;
         }, (x, error) -> {
             if (isDestroyed() || id != loadId) return;
+            filling = false;
             if (error != null) { note.setText(error + "\nPress the section again to retry."); return; }
             warm();
         });
     }
+    // ---- the first screen, made while the opening still shows the logo ----
+    private static FutureTask<List<Rows.Row>> first;
+    private static Library firstOf;
+    static void prepare(Context c, Library p) {
+        String at = p.who.start;
+        if (!at.equals(HOME) && !at.equals(Item.LIVE) && !at.equals(Item.MOVIES) && !at.equals(Item.SERIES)) return;
+        FutureTask<List<Rows.Row>> f = new FutureTask<>(() -> {
+            Map<String, List<Item>> have = new HashMap<>();
+            for (String k : at.equals(HOME) ? kinds(p.who) : Collections.singletonList(at)) have.put(k, p.load(k));
+            return make(c, at, p, have, true);
+        });
+        firstOf = p; first = f;
+        new Thread(() -> {
+            f.run();
+            try { if (!f.get().isEmpty() && f.get().get(0).hero) Hero.fetch(c, p, f.get().get(0).items.get(0)); } catch (Exception ignored) { } // the screen tries again itself
+        }).start();
+    }
+    /** Used once. Null if there is none, or it takes long: then each list shows up as it comes. */
+    private static List<Rows.Row> early(Library p, String at) {
+        FutureTask<List<Rows.Row>> f = first;
+        boolean mine = firstOf == p && at.equals(p.who.start);
+        first = null; firstOf = null;
+        if (f == null || !mine) return null;
+        try { List<Rows.Row> l = f.get(2, TimeUnit.SECONDS); return l.isEmpty() ? null : l; } catch (Exception e) { return null; }
+    }
+
     private void post(int id, List<Rows.Row> list, boolean more, String problem) {
         Set<String> favs = App.favourites(this);
         App.ui.post(() -> {
             if (id != loadId || isDestroyed()) return;
             if (list.isEmpty()) {
                 if (more) return;
-                rows.forget(); stage.show(null);
+                rows.forget(); spot.show(null, null);
                 note.setText(problem != null ? problem + "\nChoose the section again to retry." : tab.equals(FAVS) ? "Nothing here yet.\nHold OK on a channel, movie or series to keep it here." : "There is nothing in this section.");
                 openMenu();
                 return;
@@ -226,11 +265,11 @@ public final class BrowseActivity extends Activity implements Rows.Host {
     }
 
     /** Works out the rows of a section. Runs in the background. */
-    private List<Rows.Row> make(String at, Library p, Map<String, List<Item>> have) {
+    private static List<Rows.Row> make(Context c, String at, Library p, Map<String, List<Item>> have, boolean all) {
         List<Rows.Row> out = new ArrayList<>();
         Map<String, Item> mine = new HashMap<>();
-        Set<String> favs = App.favourites(this);
-        List<String> seen = p.who.recent ? App.recent(this, p.who) : new ArrayList<>();
+        Set<String> favs = App.favourites(c);
+        List<String> seen = p.who.recent ? App.recent(c, p.who) : new ArrayList<>();
         Set<String> wanted = new HashSet<>(favs);
         wanted.addAll(seen);
         for (List<Item> l : have.values()) for (Item i : l) if (wanted.contains(i.full())) mine.put(i.full(), i);
@@ -239,7 +278,7 @@ public final class BrowseActivity extends Activity implements Rows.Host {
             Item i = mine.get(k);
             if (i == null) continue;
             if (i.live()) channels.add(i);
-            else { watched.add(i); if (App.progress(this, i) > 0 || i.kind.equals(Item.SERIES)) go.add(i); }
+            else { watched.add(i); if (App.progress(c, i) > 0 || i.kind.equals(Item.SERIES)) go.add(i); }
         }
         for (String kind : kinds(p.who)) if (have.containsKey(kind)) for (Item i : have.get(kind)) if (favs.contains(i.full())) (i.live() ? likedLive : liked).add(i);
         if (at.equals(FAVS)) {
@@ -253,7 +292,9 @@ public final class BrowseActivity extends Activity implements Rows.Host {
             return out;
         }
         boolean home = at.equals(HOME);
-        add(out, Rows.Row.of(CONTINUE, "Continue watching", go).wide());
+        List<Item> top = at.equals(Item.LIVE) ? new ArrayList<>() : featured(c, at, have, likedLive, channels, all);
+        if (!top.isEmpty()) out.add(Rows.Row.hero(top));
+        add(out, Rows.Row.of(CONTINUE, "Continue watching", go));
         if (home || at.equals(Item.LIVE)) {
             add(out, Rows.Row.of("recent.live", "Recent channels", channels));
             add(out, Rows.Row.of("favs.live", "Favourite channels", likedLive));
@@ -261,16 +302,43 @@ public final class BrowseActivity extends Activity implements Rows.Host {
         add(out, Rows.Row.of("favs", "My List", liked));
         for (String kind : home ? Arrays.asList(Item.MOVIES, Item.SERIES, Item.LIVE) : Collections.singletonList(at)) {
             if (!have.containsKey(kind)) continue;
-            Map<String, List<Item>> all = groups(have.get(kind));
+            Map<String, List<Item>> sorted = groups(have.get(kind));
             int n = 0;
-            for (String g : order(kind, all)) {
+            for (String g : order(c, kind, sorted)) {
                 if (home && ++n > 4) break;
                 String title =  Names.tidy(g);
-                Rows.Row row = Rows.Row.of(kind + "/" + g, title, all.get(g));
-                add(out, home && n == 1 ? row.wide() : row);
+                add(out, Rows.Row.of(kind + "/" + g, title, sorted.get(g)));
             }
         }
         return out;
+    }
+    /** The large titles at the top: movies and series, or channels where a source has nothing else. */
+    private static List<Item> featured(Context c, String at, Map<String, List<Item>> have, List<Item> liked, List<Item> recent, boolean all) {
+        if (!at.equals(HOME)) return pick(c, at, have, FEATURED);
+        List<Item> films = pick(c, Item.MOVIES, have, FEATURED), shows = pick(c, Item.SERIES, have, FEATURED), out = new ArrayList<>();
+        for (int f = 0, s = 0; out.size() < FEATURED && (f < films.size() || s < shows.size()); ) { // two movies, then a series
+            if (f < films.size() && (out.size() % 3 < 2 || s >= shows.size())) out.add(films.get(f++)); else if (s < shows.size()) out.add(shows.get(s++)); else out.add(films.get(f++));
+        }
+        if (!out.isEmpty() || !all) return out; // the movies may still be on their way
+        Map<String, Item> channels = new LinkedHashMap<>();
+        for (List<Item> l : Arrays.asList(liked, recent, pick(c, Item.LIVE, have, FEATURED))) for (Item i : l) if (channels.size() < FEATURED && Art.usable(i.logo)) channels.put(i.full(), i);
+        return new ArrayList<>(channels.values());
+    }
+    private static final int FEATURED = 8;
+    /** A few titles with a picture from each of the first categories, others every day. */
+    private static List<Item> pick(Context c, String kind, Map<String, List<Item>> have, int most) {
+        List<Item> out = new ArrayList<>(), plain = new ArrayList<>();
+        if (have.get(kind) == null) return out;
+        Map<String, List<Item>> all = groups(have.get(kind));
+        long day = System.currentTimeMillis() / 86_400_000L;
+        for (String g : order(c, kind, all)) {
+            if (plain(g).matches(".*(xxx|adult|porn|18\\s*\\+|\\+\\s*18).*")) continue;
+            List<Item> good = new ArrayList<>();
+            for (Item i : all.get(g).subList(0, Math.min(40, all.get(g).size()))) if (Art.usable(i.logo)) good.add(i); else if (i.url == null && plain.size() < most) plain.add(i);
+            for (int n = 0; n < Math.min(4, good.size()) && out.size() < most; n++) out.add(good.get((int) ((day * 4 + n) % good.size())));
+            if (out.size() == most) break;
+        }
+        return out.isEmpty() && !kind.equals(Item.LIVE) ? plain : out; // the provider may still have a wide picture of these
     }
     private static void add(List<Rows.Row> out, Rows.Row r) { if (!r.items.isEmpty()) out.add(r); }
     private static Map<String, List<Item>> groups(List<Item> all) {
@@ -278,9 +346,9 @@ public final class BrowseActivity extends Activity implements Rows.Host {
         for (Item i : all) { if (i.live() && Names.heading(i.name)) continue; List<Item> l = m.get(i.group); if (l == null) m.put(i.group, l = new ArrayList<>()); l.add(i); }
         return m;
     }
-    private List<String> order(String kind, Map<String, List<Item>> all) {
+    private static List<String> order(Context c, String kind, Map<String, List<Item>> all) {
         List<String> names = new ArrayList<>(all.keySet());
-        Categories.sort(this, kind, names, new HashSet<>());
+        Categories.sort(c, kind, names, new HashSet<>());
         return names;
     }
 
@@ -339,6 +407,7 @@ public final class BrowseActivity extends Activity implements Rows.Host {
 
     // ---- refreshing ----
     private void clock() {
+        menu.clock();
         App.ui.postDelayed(clock, 60_000);
         long now = System.currentTimeMillis();
         long every = App.prefs(this).getInt("refreshHours", 6) * 3600_000L;
@@ -369,29 +438,37 @@ public final class BrowseActivity extends Activity implements Rows.Host {
     }
 
     // ---- what the rows and the grid ask for ----
-    @Override public void highlight(Rows.Row r, Item i) { if (group == null && !tab.equals(SEARCH)) stage.show(i); }
+    @Override public void highlight(Rows.Row r, Item i) { if (group == null) { boolean on = i != null && (!tab.equals(SEARCH) || rows.hasFocus()); spot.show(on ? r : null, on ? i : null); } }
+    @Override public void glow(android.graphics.drawable.Drawable d) { if (group == null) stage.glow(d); }
+    @Override public void play(Item i) {
+        if (i.live()) { channel(i, null); return; }
+        if (!i.kind.equals(Item.MOVIES)) { details(i); return; }
+        spot.silence(); App.series = null; App.queue = Collections.singletonList(i); App.index = 0;
+        PlayerActivity.start(this, App.position(this, i));
+    }
+    private void enter() { rows.requestFocus(); rows.tell(); }
     @Override public void open(Rows.Row r, Item i) {
-        if (i.live()) { channel(i); return; }
-        if (r.key.equals(CONTINUE) && i.kind.equals(Item.MOVIES)) { stage.quiet(); App.series = null; App.queue = Collections.singletonList(i); App.index = 0; PlayerActivity.start(this, App.position(this, i)); return; }
+        if (i.live()) { channel(i, r.key.equals("favs.live") ? r.items : null); return; }
+        if (r.key.equals(CONTINUE) && i.kind.equals(Item.MOVIES)) { play(i); return; }
         details(i);
     }
     @Override public void hold(Rows.Row r, Item i) { star(i); rows.star(i, App.favourites(this)); }
-    void choose(List<Item> shown, int at) { Item i = shown.get(at); if (i.live()) channel(i); else details(i); }
+    void choose(List<Item> shown, int at) { Item i = shown.get(at); if (i.live()) channel(i, null); else details(i); }
     private void details(Item i) { App.title = i; startActivity(new Intent(this, DetailsActivity.class)); }
-    /** Up and Down in the player stay in the channel's own category, also when it was opened from another row or a search. */
-    private void channel(Item i) {
+    /** Up and Down in the player stay in the list given, such as the favourites, or else in the channel's own category. */
+    private void channel(Item i, List<Item> list) {
         App.series = null;
         List<Item> all = App.library.peek(Item.LIVE);
-        App.queue = all == null ? new ArrayList<>() : in(all, i.group);
+        App.queue = list != null ? new ArrayList<>(list) : all == null ? new ArrayList<>() : in(all, i.group);
         App.index = -1;
         for (int n = 0; n < App.queue.size() && App.index < 0; n++) if (App.queue.get(n).full().equals(i.full())) App.index = n;
         if (App.index < 0) { App.queue.add(0, i); App.index = 0; } // a heading that was kept as a favourite
-        stage.hand(i);
+        spot.hand(i);
         PlayerActivity.start(this, 0);
     }
     void star(Item i) { Toast.makeText(this, App.toggleFavourite(this, i) ? "Added to My List" : "Removed from My List", Toast.LENGTH_SHORT).show(); }
     void hideGroup(String kind, String g) {
-        SettingsActivity.guard(this, () -> new Sheet(this).setMessage("Hide \"" + g + "\" for " + App.who.name + "? You can show it again in Settings, under the source's name.")
+        SettingsActivity.guard(this, () -> new Sheet(this).setMessage("Hide \"" + g + "\" for " + App.who.name + "? You can show it again in Settings, under Sources.")
                 .setPositiveButton("Hide", (d, w) -> {
                     Set<String> all = App.hidden(this, App.who);
                     for (Provider p : App.library.providers()) all.add(p.source.id + "|" + kind + "|" + g);
@@ -407,35 +484,29 @@ public final class BrowseActivity extends Activity implements Rows.Host {
         if (dressed != Ui.theme) { recreate(); return; }
         App.ui.removeCallbacks(clock);
         clock();
-        Updater.resumed(this);
+        if (!Splash.on(this)) Updater.resumed(this);
         if (App.changed) { reload(); return; }
-        stage.reset();
+        spot.reset();
         if (group != null && kind.equals(Item.LIVE) && App.index < App.queue.size() && App.queue.get(App.index).live()) grid.select(App.queue.get(App.index).full());
         if (rows.getChildCount() > 0) again(); // what was watched or kept meanwhile
-        if (menu.isOpen()) menu.sections(); else stage.wake();
+        if (menu.isOpen()) menu.sections(); else { menu.draw(); spot.wake(); }
     }
-    @Override protected void onPause() { super.onPause(); App.ui.removeCallbacks(clock); Updater.paused(this); if (stage != null) stage.quiet(); }
+    @Override protected void onPause() { super.onPause(); Splash.quiet(); App.ui.removeCallbacks(clock); Updater.paused(this); if (spot != null) spot.silence(); }
     @Override protected void onStop() { super.onStop(); if (isFinishing()) Streams.take(null); }
-    @Override protected void onDestroy() { super.onDestroy(); if (stage != null) stage.stop(); }
+    @Override protected void onDestroy() { super.onDestroy(); if (spot != null) spot.stop(); }
 
     // ---- remote ----
     void openMenu() {
-        if (menu.isOpen()) return;
-        android.graphics.Bitmap frost = stage.frost();
-        menu.open(frost);
-        if (frost == null) clear(0); // over a running channel only the picture stays, text would show through the glass
+        menu.open();
     }
-    private void clear(float to) { for (View v : new View[]{rows, grid, where, stage.words}) v.animate().alpha(to).setDuration(200).start(); }
-    /** Called by the menu whenever it closes. */
-    void menuClosed() { clear(1); }
     void closeMenu() {
         if (tab.equals(SEARCH) && group == null && rows.rows().isEmpty()) { menu.close(); search.requestFocus(); return; }
         if (group == null && rows.rows().isEmpty() || group != null && grid.isEmpty()) return; // nothing to go to
         menu.close();
-        if (group != null) grid.requestFocus(); else rows.requestFocus();
-        stage.wake();
+        if (group != null) grid.requestFocus(); else enter();
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (Splash.eats(this, e)) return true;
         if (menu == null) return super.dispatchKeyEvent(e);
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getKeyCode() != KeyEvent.KEYCODE_BACK) untouched = false;
         if (menu.isOpen()) return menu.key(e) || super.dispatchKeyEvent(e);
@@ -446,9 +517,9 @@ public final class BrowseActivity extends Activity implements Rows.Host {
         View at = getCurrentFocus();
         if (search.hasFocus()) {
             if (up || left && search.getSelectionStart() <= 0) { openMenu(); return true; }
-            if (down) { if (!rows.rows().isEmpty()) rows.requestFocus(); return true; }
+            if (down) { if (!rows.rows().isEmpty()) enter(); return true; }
         } else if (rows.hasFocus()) {
-            if (up && rows.getSelectedPosition() <= 0) { if (fresh) { if (tab.equals(SEARCH)) search.requestFocus(); else openMenu(); } return true; }
+            if (up && rows.getSelectedPosition() <= 0) { if (fresh) { if (tab.equals(SEARCH)) { search.requestFocus(); spot.show(null, null); } else openMenu(); } return true; }
             if (left && rows.atStart()) { if (fresh) openMenu(); return true; }
             if (k == KeyEvent.KEYCODE_MENU && fresh && at instanceof Card && at.getTag() instanceof Item) { hold(null, (Item) at.getTag()); return true; }
         } else if (up || down || left) { openMenu(); return true; }

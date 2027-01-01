@@ -20,7 +20,7 @@ final class Grid extends VerticalGridView {
         this.a = a;
         setItemAnimator(null);
         setClipToPadding(false);
-        setPadding(Ui.dp(a, 56), Ui.dp(a, 14), Ui.dp(a, 56), Ui.dp(a, 48));
+        setPadding(Ui.dp(a, Rows.SIDE), Ui.dp(a, 14), Ui.dp(a, Rows.SIDE), Ui.dp(a, 48));
         // The highlighted line is always the first one, so the eye can stay in one place.
         setWindowAlignment(WINDOW_ALIGN_LOW_EDGE);
         setWindowAlignmentOffset(Ui.dp(a, 14)); setWindowAlignmentOffsetPercent(WINDOW_ALIGN_OFFSET_PERCENT_DISABLED);
@@ -30,8 +30,8 @@ final class Grid extends VerticalGridView {
             @Override public void onChildViewHolderSelected(@NonNull RecyclerView p, ViewHolder h, int at, int sub) { tell(); }
         });
     }
-    private int across() { return kind.equals(Item.LIVE) ? 4 : 6; }
-    private int shape() { return kind.equals(Item.LIVE) ? Card.CHANNEL : Card.POSTER; }
+    private int across() { return kind.equals(Item.LIVE) ? 5 : 7; }
+    private int shape() { return kind.equals(Item.LIVE) ? Card.LANE : Card.TILE; }
     private void tell() { int at = Math.max(0, getSelectedPosition()); if (getVisibility() == VISIBLE) a.stage.show(at < shown.size() ? shown.get(at) : null); }
 
     void show(String kind, List<Item> list) {
@@ -39,8 +39,8 @@ final class Grid extends VerticalGridView {
         shown = list;
         favs = App.favourites(a);
         setNumColumns(across());
-        int gap = (Ui.dp(a, 960 - 112) - across() * Ui.dp(a, Card.width(shape()))) / (across() - 1);
-        setHorizontalSpacing(gap); setVerticalSpacing(Ui.dp(a, 18));
+        int gap = (Ui.dp(a, 960 - 2 * Rows.SIDE) - across() * Ui.dp(a, Card.width(shape()))) / (across() - 1);
+        setHorizontalSpacing(gap); setVerticalSpacing(Math.max(gap, Ui.dp(a, 15))); // the line above is then just out of sight
         getAdapter().notifyDataSetChanged();
         setSelectedPosition(0);
         tell();

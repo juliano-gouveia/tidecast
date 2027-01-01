@@ -15,17 +15,18 @@ The pictures show the TV app with made-up titles and artwork from the test provi
 
 ## What it does
 
-- A home screen with rows for what you were watching, your list and every category. On TV, the artwork of the title you are on fills the screen
-- On TV, the channel you are on plays live and muted behind the tiles, and opens full screen without connecting again. You can turn that off
+- A home screen with rows for what you were watching, your list and every category. On TV, a title of the day is at the top, and the card you are on opens into a wide picture with its story
+- On TV, the channel you are on plays live and muted in its card, and opens full screen without connecting again. You can turn that off
 - Live TV with low delay, movies and series, and one search for all of them
 - Story, cast, rating, seasons and episodes, when your provider sends them
 - Profiles, each with its own sources, favourites, history and settings
 - Parental codes: ask for 4 digits to open a profile, to change its settings, or both
 - Several sources at once: switch between them or merge them into one list
-- Colour themes, including true black and high contrast, and glass in several colours on TV
+- Five themes on TV: the sunset of the logo, true black, clear glass, light and aurora
 - Hide categories you do not want, per profile and per source
 - Pin categories to the top, put them in your own order, and find them by name or by source
 - Programme guide, resume where you stopped, next episode plays by itself
+- On TV, a short opening: the logo, a sound, and waves that wash up the screen and uncover the app. Settings can mute it or leave it out, and any key skips it
 - Lists refresh by themselves (every 6 hours unless you change it) or when you ask
 - The TV app looks for a new version here when it opens. You can turn that off
 
@@ -49,9 +50,9 @@ Needs Android 6 or newer. Fire TV models that run Vega OS cannot install Android
 2. Install it with the Downloader app, or with `adb install -r Tidecast-FireTV.apk`.
 3. To let it update itself, allow Tidecast under "Install unknown apps". Android asks you to confirm each update.
 
-Press Left at the start of a row, or Back, for the menu. Its "Categories" entry lists the categories of the section you are in. Hold OK on a category (right-click in the list on a computer) to pin it to the top or hide it. Hidden ones come back in Settings, under the source's name. To change the order, press the up and down arrows next to the category search, press OK on a category, move it with Up and Down, and press OK again. On a computer, drag them. For a child's profile, set a code and turn on "Ask for the code to change its settings and sources", otherwise hidden categories can be shown again.
+Press Up at the top, Left at the start of a row, or Back, for the bar with the sections. "Categories" in it lists the categories of the section you are in. Hold OK on a category (right-click in the list on a computer) to pin it to the top or hide it. Hidden ones come back in Settings, under the source's name. To change the order, press the up and down arrows next to the category search, press OK on a category, move it with Up and Down, and press OK again. On a computer, drag them. For a child's profile, set a code and turn on "Ask for the code to change its settings and sources", otherwise hidden categories can be shown again.
 
-**Remote:** Down plays the next channel of the same category and Up the one before. After the last comes the first. OK shows the guide. Hold OK, or press Menu, to add something to My List. Back opens the menu, then goes Home, then out. Play/Pause pauses live TV and then returns to live.
+**Remote:** Down plays the next channel of the same category and Up the one before. After the last comes the first. A channel opened from your favourites steps through your favourites instead. OK shows the guide. Hold OK, or press Menu, to add something to My List. Back goes to the bar, then Home, then out. Play/Pause pauses live TV and then returns to live.
 
 ## Computer
 

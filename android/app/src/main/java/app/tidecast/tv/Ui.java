@@ -20,26 +20,24 @@ final class Ui {
     static int BG, PANEL, RAISE, TEXT, DIM, ACCENT, INK;
 
     static final class Theme {
-        final String id, name; final int style, tint; final int[] colors;
-        Theme(String id, String name, int style, int... colors) { this(id, name, style, 0, colors); }
-        private Theme(String id, String name, int style, int tint, int[] colors) { this.id = id; this.name = name; this.style = style; this.tint = tint; this.colors = colors; }
+        final String id, name; final int style, tint, deep; final int[] colors;
+        Theme(String id, String name, int style, int... colors) { this(id, name, style, 0, 0, colors); }
+        /** Tint: the colour of the glass, 0 for none. Deep: a second one that its shadows run into, or 0. */
+        private Theme(String id, String name, int style, int tint, int deep, int[] colors) { this.id = id; this.name = name; this.style = style; this.tint = tint; this.deep = deep; this.colors = colors; }
         /** Dark glass of one colour. Everything else follows from that colour. */
         static Theme glass(String id, String name, int tint) {
             int bg = mix(0xFF08080B, tint, 0.07f);
-            return new Theme(id, name, R.style.App_Glass, tint, new int[]{bg, mix(bg, tint, 0.18f), mix(bg, tint, 0.4f), WHITE, 0xFFD2D2D6, WHITE, bg});
+            return new Theme(id, name, R.style.App_Glass, tint, 0, new int[]{bg, mix(bg, tint, 0.18f), mix(bg, tint, 0.4f), WHITE, 0xFFD2D2D6, WHITE, bg});
         }
     }
-    private static final int WHITE = 0xFFFFFFFF, RED = 0xFFE3001B;
-    /** Background, panel, raised, text, dim text, accent, text on accent. The first is the default: true black survives any TV setting. */
+    static final int WHITE = 0xFFFFFFFF, RED = 0xFFE3001B;
+    /** Background, panel, raised, text, dim text, accent, text on accent. The first is the default: the sunset of the logo. Cinema is true black, which survives any TV setting. Few on purpose. */
     static final Theme[] THEMES = {
-        new Theme("black", "Black", R.style.App_Black, 0xFF000000, 0xFF141414, 0xFF2A2A2A, WHITE, 0xFFBDBDBD, WHITE, 0xFF000000),
-        new Theme("glass", "Clear glass", R.style.App_Glass, WHITE, new int[]{0xFF0A0E16, 0xFF1C2431, 0xFF3A4658, WHITE, 0xFFD3DCE8, 0xFFA9DBFF, 0xFF07131F}),
-        Theme.glass("red", "Red glass", RED),
-        Theme.glass("midnight", "Blue glass", 0xFF2F7BFF),
-        Theme.glass("tide", "Green glass", 0xFF12A56B),
-        Theme.glass("purple", "Purple glass", 0xFF8A4DFF),
-        Theme.glass("gold", "Gold glass", 0xFFCF8D12),
-        new Theme("contrast", "High contrast", R.style.App_Contrast, 0xFF000000, 0xFF1C1C1C, 0xFF3D3D3D, WHITE, 0xFFE6E6E6, 0xFFFFE100, 0xFF000000),
+        new Theme("tidecast", "Default", R.style.App_Glass, 0xFFF75E37, 0xFF8E1F4F, new int[]{0xFF10060B, 0xFF2A0F1A, 0xFF552233, WHITE, 0xFFE6CFC8, 0xFFFF9A66, 0xFF10060B}),
+        new Theme("cinema", "Cinema", R.style.App_Black, 0xFF000000, 0xFF1A1A1A, 0xFF383838, WHITE, 0xFFB8B8B8, 0xFFE3202C, WHITE),
+        new Theme("glass", "Clear glass", R.style.App_Glass, WHITE, 0, new int[]{0xFF0A0E16, 0xFF1C2431, 0xFF3A4658, WHITE, 0xFFD3DCE8, 0xFFA9DBFF, 0xFF07131F}),
+        new Theme("light", "Light", R.style.App_Light, 0xFFF3F1EF, WHITE, 0xFFDEDAD6, 0xFF16141A, 0xFF57535E, 0xFFD9401F, WHITE),
+        new Theme("aurora", "Aurora", R.style.App_Glass, 0xFF1FC7A0, 0xFF4A2BB0, new int[]{0xFF050B12, 0xFF0D1F2A, 0xFF1D3F4C, WHITE, 0xFFC8DEDC, 0xFF6CF0CE, 0xFF050B12}),
     };
     static Theme theme;
     static { use(THEMES[0]); }
@@ -47,11 +45,32 @@ final class Ui {
     /** Every screen calls this before it is created. */
     static void dress(Activity a) {
         String id = App.prefs(a).getString("theme", "");
+        if (id.equals("black") || id.equals("contrast")) id = "cinema"; // themes of earlier versions; the other ones fall back to the default
         Theme t = THEMES[0];
         for (Theme x : themes(a)) if (x.id.equals(id)) t = x;
         use(t);
         a.setTheme(t.style);
         if (glass()) a.getWindow().setBackgroundDrawable(new Pane(a, 0xA0, false));
+    }
+
+    // ---- the light theme ----
+    /** Words over artwork and video stay white on dark here too. */
+    static boolean day() { return theme.id.equals("light"); }
+    /** The ground below artwork, and below the white words on it. */
+    static int under() { return day() ? 0xFF2B2833 : PANEL; }
+    /** The line around what is highlighted. */
+    static int ring() { return day() ? ACCENT : WHITE; }
+    /** Whether a logo with a clear background is mostly light, and would be lost on a light card. */
+    static boolean pale(Drawable d) {
+        Bitmap b = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
+        Rect r = new Rect(d.getBounds());
+        d.setBounds(0, 0, 24, 24); d.draw(new Canvas(b)); d.setBounds(r);
+        int[] px = new int[576];
+        b.getPixels(px, 0, 24, 0, 0, 24, 24);
+        b.recycle();
+        float sum = 0, all = 0;
+        for (int p : px) { float a = Color.alpha(p) / 255f; all += a; sum += a * (0.3f * Color.red(p) + 0.59f * Color.green(p) + 0.11f * Color.blue(p)); }
+        return all > 0 && sum / all > 170;
     }
 
     private static List<Theme> all;
@@ -72,7 +91,7 @@ final class Ui {
         String[] own = c.getFilesDir().list((d, n) -> n.endsWith(".png"));
         if (own != null) for (String n : own) {
             String id = n.substring(0, n.length() - 4);
-            if (!id.isEmpty()) l.add(2, Theme.glass(id, id.substring(0, 1).toUpperCase(Locale.ROOT) + id.substring(1), RED));
+            if (!id.isEmpty()) l.add(Theme.glass(id, id.substring(0, 1).toUpperCase(Locale.ROOT) + id.substring(1), RED));
         }
         return all = l;
     }
@@ -94,7 +113,21 @@ final class Ui {
     }
     /** Coloured glass lets only its own colour through, so white behind it turns to that colour and never to a pastel. */
     static ColorFilter filter() {
+        if (day()) { // a soft, clean tint instead of grey
+            ColorMatrix m = new ColorMatrix();
+            m.setSaturation(1.7f);
+            m.postConcat(new ColorMatrix(new float[]{0.4f, 0, 0, 0, 160, 0, 0.4f, 0, 0, 160, 0, 0, 0.4f, 0, 160, 0, 0, 0, 1, 0}));
+            return new ColorMatrixColorFilter(m);
+        }
         if (!coloured()) return null;
+        if (theme.deep != 0) { // the dark parts turn to the deep colour, the light ones to the tint
+            float[] m = new float[20], light = {0.3f, 0.59f, 0.11f};
+            int lo = mix(BG, theme.deep, 0.4f), hi = theme.tint;
+            int[] from = {Color.red(lo), Color.green(lo), Color.blue(lo)}, to = {Color.red(hi), Color.green(hi), Color.blue(hi)};
+            for (int i = 0; i < 3; i++) { for (int j = 0; j < 3; j++) m[i * 5 + j] = light[j] * (to[i] - from[i]) / 255f; m[i * 5 + 4] = from[i]; }
+            m[18] = 1;
+            return new ColorMatrixColorFilter(m);
+        }
         ColorMatrix m = new ColorMatrix(), k = new ColorMatrix();
         m.setSaturation(0.3f);
         float r = Color.red(theme.tint) / 255f, g = Color.green(theme.tint) / 255f, b = Color.blue(theme.tint) / 255f;
@@ -111,8 +144,8 @@ final class Ui {
     static int wheel() { return coloured() ? mix(BG, theme.tint, 0.55f) : 0x2EFFFFFF; }
     /** The last artwork on screen, blurred. In the glass theme it shines through every screen. */
     static Bitmap light;
-    private static Bitmap light() {
-        if (light != null) return light;
+    private static Bitmap light() { return light != null ? light : dusk(); }
+    static Bitmap dusk() {
         Bitmap b = Bitmap.createBitmap(96, 54, Bitmap.Config.ARGB_8888); // before any artwork: a coloured dusk
         Canvas c = new Canvas(b);
         c.drawColor(0xFF16243C);
@@ -156,13 +189,12 @@ final class Ui {
         @Override public void setColorFilter(ColorFilter f) { }
         @Override public int getOpacity() { return PixelFormat.OPAQUE; }
     }
-    /** A small piece of clear glass: light from the top left, a fine edge. */
+    /** A small piece of clear glass: light from the top left, and no line around it. */
     static Drawable sheen(Context c, boolean lit) {
-        int t = theme.tint;
-        int[] colors = coloured() ? lit ? new int[]{alpha(mix(BG, t, 0.85f), 0xE0), alpha(mix(BG, t, 0.45f), 0xD0)} : new int[]{alpha(mix(BG, t, 0.5f), 0x94), alpha(mix(BG, t, 0.2f), 0x8C)}
+        int t = theme.tint, e = theme.deep;
+        int[] colors = e != 0 ? lit ? new int[]{alpha(mix(BG, t, 0.9f), 0xE0), alpha(mix(BG, e, 0.9f), 0xD0)} : new int[]{alpha(mix(BG, t, 0.45f), 0x94), alpha(mix(BG, e, 0.5f), 0x8C)} : coloured() ? lit ? new int[]{alpha(mix(BG, t, 0.85f), 0xE0), alpha(mix(BG, t, 0.45f), 0xD0)} : new int[]{alpha(mix(BG, t, 0.5f), 0x94), alpha(mix(BG, t, 0.2f), 0x8C)}
                 : lit ? new int[]{0xB3FFFFFF, 0x59FFFFFF} : new int[]{0x47FFFFFF, 0x14FFFFFF};
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
-        g.setStroke(Math.max(1, dp(c, lit ? 1.5f : 0.75f)), lit ? 0xF2FFFFFF : coloured() ? alpha(t, 0x99) : 0x59FFFFFF);
         return g;
     }
 
@@ -202,17 +234,33 @@ final class Ui {
     }
     static int alpha(int color, int a) { return (color & 0xFFFFFF) | (a << 24); }
 
-    /** What is highlighted comes forward a little. */
+    // ---- cards: one plain colour, no lines. The highlighted one is lighter and larger. ----
+    static int card() { return day() ? PANEL : mix(PANEL, RAISE, 0.35f); }
+    static int lit() { return day() ? mix(PANEL, ACCENT, 0.24f) : mix(RAISE, coloured() ? theme.tint : WHITE, 0.16f); }
+    static StateListDrawable card(Context c, int plain, int lit) {
+        StateListDrawable d = new StateListDrawable();
+        d.addState(new int[]{android.R.attr.state_focused}, round(lit, dp(c, Card.ROUND)));
+        d.addState(new int[]{}, round(plain, dp(c, Card.ROUND)));
+        return d;
+    }
+
+    /** What is highlighted comes forward, with a shadow below it. */
     static void grow(View v, float by) {
-        v.setOnFocusChangeListener((x, on) -> x.animate().scaleX(on ? by : 1f).scaleY(on ? by : 1f).setDuration(on ? 160 : 110).start());
+        v.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View x, Outline o) { o.setRoundRect(0, 0, x.getWidth(), x.getHeight(), dp(x.getContext(), Card.ROUND)); }
+        });
+        float up = dp(v.getContext(), 12);
+        v.setOnFocusChangeListener((x, on) -> x.animate().scaleX(on ? by : 1f).scaleY(on ? by : 1f).translationZ(on ? up : 0).setDuration(on ? 160 : 110).start());
     }
     /** A button for the main actions of a title: plain and square, turned to solid light when highlighted. */
-    static TextView action(Context c, String s, int icon, View.OnClickListener click) {
+    static TextView action(Context c, String s, int icon, View.OnClickListener click) { return action(c, s, icon, TEXT, BG, click); }
+    static TextView action(Context c, String s, int icon, int ink, int lit, View.OnClickListener click) {
         TextView t = strong(c, s, 16);
-        t.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{BG, TEXT}));
+        t.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{lit, ink}));
         StateListDrawable d = new StateListDrawable();
-        d.addState(new int[]{android.R.attr.state_focused}, new ColorDrawable(TEXT));
-        d.addState(new int[]{}, glass() ? sheen(c, false) : new ColorDrawable(alpha(TEXT, 0x26)));
+        float r = dp(c, Card.ROUND);
+        d.addState(new int[]{android.R.attr.state_focused}, round(ink, r));
+        d.addState(new int[]{}, round(alpha(ink, 0x33), r));
         t.setBackground(d);
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(c, 20), 0, dp(c, 20), 0);

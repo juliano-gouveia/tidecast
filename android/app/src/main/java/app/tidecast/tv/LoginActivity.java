@@ -14,6 +14,9 @@ public final class LoginActivity extends Activity {
     private TextView message, update, hint;
     private boolean busy;
     private Ui.Theme dressed; // the theme this screen was drawn in
+    private Splash splash; // the opening, while it covers this screen
+    private boolean over; // it has played, what comes next may show
+    private Runnable next, last; // what opens below the opening, and what waits until it has left
     private boolean again; // opened again while it still wears an old theme
 
     @Override protected void onCreate(Bundle b) {
@@ -46,7 +49,10 @@ public final class LoginActivity extends Activity {
         hint = Ui.text(this, "Hold OK on a profile to delete it.   Version " + Updater.version(this), 13, Ui.DIM);
         hint.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 30));
         page.addView(hint, Ui.lp(Ui.WRAP, Ui.WRAP, 0));
-        setContentView(page);
+        FrameLayout all = new FrameLayout(this);
+        all.addView(page);
+        if (b == null && !getIntent().getBooleanExtra(SWITCH, false) && Splash.due(this)) all.addView(splash = new Splash(this, this::ready, this::uncovered), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        setContentView(all);
         if (b == null || b.getBoolean("again")) begin();
     }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); if (dressed == Ui.theme) begin(); else again = true; }
@@ -55,16 +61,33 @@ public final class LoginActivity extends Activity {
         super.onResume();
         if (!busy && dressed != Ui.theme) { recreate(); return; }
         draw();
-        if (!busy) Updater.resumed(this);
+        if (!busy && splash == null) Updater.resumed(this);
     }
-    @Override protected void onPause() { super.onPause(); Updater.paused(this); }
+    @Override protected void onPause() { super.onPause(); if (splash != null && !over) splash.skip(); Updater.paused(this); }
+
+    /** The next screen may open below the logo now. */
+    private void ready() { over = true; if (next != null) { Runnable r = next; next = null; hand(r); } }
+    private void hand(Runnable r) { splash.hand(); r.run(); }
+    /** The opening has left. */
+    private void uncovered() {
+        splash = null;
+        if (last != null) { Runnable r = last; last = null; r.run(); }
+        if (!busy && hasWindowFocus()) Updater.resumed(this);
+    }
+    @Override protected void onStop() { super.onStop(); if (splash != null && over) splash.drop(); }
+    @Override public void onEnterAnimationComplete() { super.onEnterAnimationComplete(); if (splash != null) splash.start(); }
+    /** Opens the next screen: below the logo, or after the waves if they are already uncovering this one. */
+    private void then(Runnable r) { if (splash == null) r.run(); else if (splash.rolling()) last = r; else if (over) hand(r); else next = r; }
+    /** Runs this when the opening has left. */
+    private void after(Runnable r) { if (splash == null) r.run(); else last = r; }
+    @Override public boolean dispatchKeyEvent(KeyEvent e) { return Splash.eats(this, e) || super.dispatchKeyEvent(e); }
 
     /** Goes straight in when there is nothing to choose. */
     private void begin() {
         if (getIntent().getBooleanExtra(SWITCH, false)) return;
         List<Profile> all = App.people(this);
         String last = App.prefs(this).getString("last", "");
-        for (Profile p : all) if (all.size() == 1 || (p.auto && p.id.equals(last))) { pick(p); return; }
+        for (Profile p : all) if (all.size() == 1 || (p.auto && p.id.equals(last))) { if (p.askOpen && p.hasCode()) after(() -> pick(p)); else pick(p); return; }
     }
 
     private void draw() {
@@ -129,18 +152,25 @@ public final class LoginActivity extends Activity {
         Collection<Provider> have = App.library == null ? Collections.emptyList() : App.library.providers();
         App.who = p;
         App.library = null;
-        if (p.sources.isEmpty()) { startActivity(new Intent(this, SourceActivity.class).putExtra(SourceActivity.ENTER, true)); return; }
+        if (p.sources.isEmpty()) { then(() -> startActivity(new Intent(this, SourceActivity.class).putExtra(SourceActivity.ENTER, true))); return; }
         busy = true;
+        if (splash != null) splash.busy = true;
         Updater.paused(this); // the list is about to cover this screen, so an offer belongs there
         message.setText("Opening " + p.name + "…");
         App.run(() -> Library.open(getApplicationContext(), p, have), (lib, error) -> {
             busy = false;
+            if (splash != null) splash.busy = false;
             if (isDestroyed()) return;
             message.setText("Who is watching?");
-            if (error != null) { trouble(p, error); if (hasWindowFocus()) Updater.resumed(this); return; }
+            if (error != null) { after(() -> trouble(p, error)); return; }
             App.library = lib;
             App.changed = false;
-            startActivity(new Intent(this, BrowseActivity.class));
+            if (splash != null) for (String k : BrowseActivity.kinds(p)) App.work.execute(() -> { try { lib.load(k); } catch (Exception ignored) { } }); // ready when the logo goes
+            if (splash != null) BrowseActivity.prepare(getApplicationContext(), lib);
+            then(() -> {
+                startActivity(new Intent(this, BrowseActivity.class));
+                if (!Splash.handing()) overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            });
         });
     }
     /** A source that stopped working must not lock anyone out of fixing it. */

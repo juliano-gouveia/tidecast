@@ -56,13 +56,13 @@ public final class PlayerActivity extends Activity {
         view.setShowNextButton(false); view.setShowPreviousButton(false);
         view.setKeepScreenOn(true);
         page.addView(view);
-        status = Ui.text(this, "", 20, Ui.TEXT);
+        status = Ui.text(this, "", 20, Ui.WHITE);
         status.setGravity(Gravity.CENTER);
         page.addView(status, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
         View time = view.findViewById(androidx.media3.ui.R.id.exo_progress);
         if (time instanceof androidx.media3.ui.DefaultTimeBar) {
             ((androidx.media3.ui.DefaultTimeBar) time).setPlayedColor(Ui.ACCENT);
-            ((androidx.media3.ui.DefaultTimeBar) time).setScrubberColor(Ui.TEXT);
+            ((androidx.media3.ui.DefaultTimeBar) time).setScrubberColor(Ui.WHITE);
         }
         if (!live) controls(time);
         banner = Ui.box(this, LinearLayout.HORIZONTAL);
@@ -245,7 +245,7 @@ public final class PlayerActivity extends Activity {
         now.setText(""); next.setText("");
         for (View v : new View[]{now, next, logo}) v.setVisibility(live ? View.VISIBLE : View.GONE);
         track.setVisibility(View.INVISIBLE); bar.setVisibility(View.INVISIBLE);
-        if (live && Art.usable(item.logo)) com.bumptech.glide.Glide.with(this).load(Art.sized(item.logo, "w342")).into(logo);
+        if (live && Art.usable(item.logo)) com.bumptech.glide.Glide.with(this).load(Art.sized(item.logo, "w342")).transform(new Ink()).into(logo);
         else { com.bumptech.glide.Glide.with(this).clear(logo); logo.setVisibility(View.GONE); }
         banner.setVisibility(View.VISIBLE);
         App.ui.removeCallbacks(hide);

@@ -32,6 +32,22 @@ final class Art {
     }
 
     static final int WIDE = 0, POSTER = 1, LOGO = 2;
+    static final int SCREEN = 0, HERO = 1, CARD = 2;
+    /** Loads a wide picture for a card or the large title, in dp, with round corners and a fade under its name. */
+    static void into(Context c, String url, int mode, int place, int w, int h, ImageView into, Shown done) {
+        Glide.with(c).clear(into); // else the same picture, asked for twice, only answers the first
+        request(c, url, mode, place, w, h).listener(then(done)).into(into);
+    }
+    private static com.bumptech.glide.RequestBuilder<Drawable> request(Context c, String url, int mode, int place, int w, int h) {
+        boolean big = place == HERO;
+        return Glide.with(c).load(sized(url, mode == WIDE ? big ? "w1280" : "w780" : "w342")).override(Ui.dp(c, w), Ui.dp(c, h)).transform(new Shade(mode, place, Ui.dp(c, big ? 8 : Card.ROUND)));
+    }
+    /** Gets it ready in memory for into. Waits, so call it in the background. */
+    static void fetch(Context c, String url, int mode, int place, int w, int h) throws Exception {
+        com.bumptech.glide.request.FutureTarget<Drawable> t = request(c, url, mode, place, w, h).submit();
+        t.get(6, java.util.concurrent.TimeUnit.SECONDS);
+        Glide.with(c).clear(t);
+    }
     /** Loads a picture that fills the screen, already faded where words and rows lie over it. */
     static void behind(Context c, String url, int mode, ImageView into, Shown done) {
         Glide.with(c).load(sized(url, mode == WIDE ? "w1280" : "w500")).override(1280, 720).transform(new Shade(mode)).listener(then(done)).into(into);
@@ -39,9 +55,10 @@ final class Art {
 
     /** Draws the fades into the picture once, instead of over it on every frame. A poster stands full height on the right and melts into its own colours. */
     static final class Shade extends BitmapTransformation {
-        private final int mode, bg = Ui.BG;
-        Shade(int mode) { this.mode = mode; }
-        private String id() { return "tidecast.shade.3|" + mode + "|" + bg; }
+        private final int mode, place, bg; private final float round;
+        Shade(int mode) { this(mode, SCREEN, 0); }
+        Shade(int mode, int place, float round) { this.mode = mode; this.place = place; this.round = round; bg = place == CARD ? 0xFF000000 : place == HERO && Ui.day() ? 0xFF121016 : Ui.BG; }
+        private String id() { return "tidecast.shade.6|" + mode + "|" + place + "|" + round + "|" + bg + "|" + Ui.under(); }
         @Override public void updateDiskCacheKey(@NonNull MessageDigest d) { d.update(id().getBytes(StandardCharsets.UTF_8)); }
         @Override public boolean equals(Object o) { return o instanceof Shade && ((Shade) o).id().equals(id()); }
         @Override public int hashCode() { return id().hashCode(); }
@@ -50,8 +67,8 @@ final class Art {
             Bitmap out = pool.get(w, h, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(out);
             Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-            c.drawColor(bg);
-            if (mode == WIDE) c.drawBitmap(in, cover(in, w, h), new RectF(0, 0, w, h), p);
+            c.drawColor(place == CARD ? Ui.under() : bg);
+            if (mode == WIDE) c.drawBitmap(in, cover(in, w, h, place == HERO ? 8 : 3), new RectF(0, 0, w, h), p);
             else {
                 Bitmap soft = soften(in, w, h);
                 p.setAlpha(mode == LOGO ? 110 : 170);
@@ -69,12 +86,23 @@ final class Art {
                     c.drawRect(box, edge);
                     c.restoreToCount(layer);
                 } else {
-                    float k = Math.min(w * 0.3f / in.getWidth(), h * 0.3f / in.getHeight()), iw = in.getWidth() * k, ih = in.getHeight() * k, x = w * 0.76f, y = h * 0.3f;
-                    c.drawBitmap(in, null, new RectF(x - iw / 2, y - ih / 2, x + iw / 2, y + ih / 2), p);
+                    float k = Math.min(w * 0.3f / in.getWidth(), h * 0.3f / in.getHeight()), iw = in.getWidth() * k, ih = in.getHeight() * k, x = w * (place == CARD ? 0.5f : 0.76f), y = h * (place == CARD ? 0.42f : 0.3f);
+                    Bitmap logo = place == SCREEN && Ui.day() ? in : Ink.light(in);
+                    c.drawBitmap(logo, null, new RectF(x - iw / 2, y - ih / 2, x + iw / 2, y + ih / 2), p);
+                    if (logo != in) logo.recycle();
                 }
             }
-            fade(c, w, h, 0, 0, w * 0.62f, 0, 0xD8, 0);
-            fade(c, w, h, 0, h * 0.36f, 0, h * 0.94f, 0, 0xF2);
+            if (place != CARD) fade(c, w, h, 0, 0, w * (place == SCREEN && Ui.day() ? 0.8f : 0.62f), 0, place == SCREEN && Ui.day() ? 0xF6 : 0xD8, 0); // dark words need more
+            if (place == SCREEN) fade(c, w, h, 0, h * 0.36f, 0, h * 0.94f, 0, 0xF2); else fade(c, w, h, 0, h * 0.45f, 0, h, 0, place == CARD ? 0xC8 : 0xB0);
+            if (round > 0) {
+                Path out4 = new Path();
+                out4.addRoundRect(0, 0, w, h, round, round, Path.Direction.CW);
+                out4.setFillType(Path.FillType.INVERSE_WINDING);
+                Paint cut = new Paint(Paint.ANTI_ALIAS_FLAG);
+                cut.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+                c.drawPath(out4, cut);
+                out.setHasAlpha(true);
+            }
             c.setBitmap(null);
             return out;
         }
@@ -97,9 +125,11 @@ final class Art {
             return soft;
         }
         /** The middle part of the picture that has the wanted shape. */
-        private static Rect cover(Bitmap b, int w, int h) {
+        private static Rect cover(Bitmap b, int w, int h) { return cover(b, w, h, 3); }
+        /** Above it goes one part in so many of what is cut off: the wide title cuts a lot, and would lose the heads. */
+        private static Rect cover(Bitmap b, int w, int h, int above) {
             int bw = b.getWidth(), bh = b.getHeight(), cw = Math.min(bw, Math.max(1, bh * w / h)), ch = Math.min(bh, Math.max(1, bw * h / w));
-            int x = (bw - cw) / 2, y = (bh - ch) / 3; // faces are mostly above the middle
+            int x = (bw - cw) / 2, y = (bh - ch) / above; // faces are mostly above the middle
             return new Rect(x, y, x + cw, y + ch);
         }
     }

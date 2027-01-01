@@ -1,5 +1,6 @@
 package app.tidecast.tv;
 
+import android.content.Context;
 import android.annotation.SuppressLint;
 import android.app.*;
 import android.graphics.drawable.Drawable;
@@ -98,7 +99,7 @@ final class Categories extends LinearLayout {
     }
 
     /** This profile's order: its pins, then its own order, then the rest as the source lists them. */
-    static void sort(Activity a, String kind, List<String> names, Set<String> pins) {
+    static void sort(Context a, String kind, List<String> names, Set<String> pins) {
         pins.clear();
         Set<String> here = new HashSet<>(names);
         for (String g : App.order(a, "pins.", kind)) if (here.contains(g) && !g.isEmpty()) pins.add(g);

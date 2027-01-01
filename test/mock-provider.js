@@ -2,7 +2,7 @@
 // Login: demo / demo    M3U: http://localhost:4790/list.m3u
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, existsSync, createReadStream, statSync } from 'node:fs';
+import { mkdirSync, existsSync, createReadStream, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const dir = join(tmpdir(), 'tidecast-mock'); mkdirSync(dir, { recursive: true });
@@ -49,7 +49,7 @@ const api = {
   get_series: Array.from({ length: 120 }, (_, i) => ({ series_id: i + 1, name: i ? titleOf(i + 37) : 'Sample show', category_id: String(i % 5 + 1), cover: poster('p', i + 37) })),
   get_series_info: (q) => { const i = +q.get('series_id'); const ep = (s, n) => ({ id: i * 1000 + s * 100 + n, episode_num: n, season: s, title: `${i === 1 ? 'Bars' : 'Chapter'} ${n}`, container_extension: 'mp4', info: n % 4 ? { movie_image: `http://localhost:4790/art/b/${(i + n) % 24}.jpg`, plot: 'The map turns out to have a second side.', duration: '00:44:00' } : [] }); return { info: facts(i + 36, 'releaseDate'), episodes: { 1: Array.from({ length: 12 }, (_, n) => ep(1, n + 1)), 2: Array.from({ length: 8 }, (_, n) => ep(2, n + 1)) } }; },
 };
-http.createServer((req, res) => {
+http.createServer(async (req, res) => {
   const u = new URL(req.url, base), q = u.searchParams, json = (x) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(x)); };
   const file = (name, type) => {
     const path = join(dir, name), size = statSync(path).size, m = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
@@ -57,6 +57,11 @@ http.createServer((req, res) => {
     res.writeHead(m ? 206 : 200, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': end - start + 1, ...(m && { 'content-range': `bytes ${start}-${end}/${size}` }) });
     createReadStream(path, { start, end }).pipe(res);
   };
+  if (process.env.MOCK_ART && u.pathname.startsWith('/art/')) { // a slow or broken picture server, in ms or 'none'
+    if (process.env.MOCK_ART === 'none') return res.writeHead(404).end();
+    if (process.env.MOCK_ART.endsWith('.png')) return res.writeHead(200, { 'content-type': 'image/png' }).end(readFileSync(process.env.MOCK_ART)); // one picture for everything
+    await new Promise((r) => setTimeout(r, Number(process.env.MOCK_ART)));
+  }
   const art = u.pathname.match(/^\/art\/([pbc])\/(\d+)\.(jpg|png)$/);
   if (art) {
     const n = +art[2], name = art[1] === 'p' ? picture(`p${n}.jpg`, 400, 600, titleOf(n), n) : art[1] === 'b' ? picture(`b${n}.jpg`, 1280, 720, '', n) : picture(`c${n}.png`, 300, 170, 'TV ' + n, n);
@@ -67,6 +72,8 @@ http.createServer((req, res) => {
     const a = q.get('action'), now = Math.floor(Date.now() / 1000);
     if (!a) return json({ user_info: { auth: 1, status: 'Active', exp_date: String(now + 864e4), max_connections: '1' } });
     if (a === 'get_short_epg') return json({ epg_listings: [0, 1, 2].map((i) => ({ title: b64(['Morning bars', 'Más barras', 'Late bars'][i]), description: b64('Colour bars & a tone.'), start_timestamp: now - 900 + i * 1800, stop_timestamp: now + 900 + i * 1800 })) });
+    const only = process.env.MOCK_ONLY; // a source with just 'live', or 'live,series'
+    if (only && !only.split(',').includes(/series/.test(a) ? 'series' : /vod/.test(a) ? 'movies' : 'live')) return json([]);
     const slow = /vod_streams|get_series$/.test(a) ? Number(process.env.MOCK_SLOW) || 0 : 0; // imitates a big list
     if (slow) return setTimeout(() => json(api[a]), slow);
     return json(typeof api[a] === 'function' ? api[a](q) : api[a] ?? []);
@@ -88,4 +95,4 @@ http.createServer((req, res) => {
   } else if (/^\/hls\/(?:a|live)\d*\.(ts|m3u8)$/.test(u.pathname)) return file(u.pathname.slice(5), u.pathname.endsWith('ts') ? 'video/mp2t' : 'application/x-mpegurl');
   else if (/^\/(movie|series)\/.*\.mp4$/.test(u.pathname)) return file('a.mp4', 'video/mp4');
   res.writeHead(404).end();
-}).listen(4790, '127.0.0.1', () => console.log('Mock provider ready on ' + base));
+}).listen(Number(process.env.MOCK_PORT) || 4790, '127.0.0.1', () => console.log('Mock provider ready on ' + base));

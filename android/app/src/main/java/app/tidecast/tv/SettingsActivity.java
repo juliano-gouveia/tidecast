@@ -11,7 +11,10 @@ import java.util.*;
 public final class SettingsActivity extends Activity {
     private static final String[] KINDS = {Item.LIVE, Item.MOVIES, Item.SERIES}, KIND_NAMES = {"channel", "movie", "series"};
     private static final int[] HOURS = {3, 6, 12, 24, 0};
-    private LinearLayout list;
+    private static final int ID = 0x7000; // of the first tile
+    private FrameLayout root;
+    private LinearLayout list; // the rows of the open section
+    private int section = -1, tile; // the open one, or -1, and the tile to highlight
     private Profile who;
     private int start; // the row to highlight after the theme changed
 
@@ -25,22 +28,138 @@ public final class SettingsActivity extends Activity {
         who = App.who;
         if (who == null) { finish(); return; }
         if (b != null) start = b.getInt("row");
-        LinearLayout page = Ui.box(this, LinearLayout.HORIZONTAL);
-        LinearLayout left = Ui.box(this, LinearLayout.VERTICAL);
-        left.setPadding(Ui.dp(this, 56), Ui.dp(this, 56), 0, 0);
-        left.addView(Ui.display(this, "Settings", 40));
+        int was = b == null ? -1 : b.getInt("section", -1);
+        setContentView(root = new FrameLayout(this));
+        show(was, false);
+    }
+    @Override protected void onResume() { super.onResume(); if (who != null) { if (section < 0) show(-1, false); else draw(); } }
+    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putInt("section", section); if (list != null) b.putInt("row", at()); }
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_BACK || section < 0) return super.dispatchKeyEvent(e);
+        if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) show(-1, true);
+        return true;
+    }
+
+    // ---- the sections ----
+    private static final int SOURCES = 0, LISTS = 1, PLAYBACK = 2, PROFILE = 3, LOOK = 4, UPDATES = 5;
+    private static final String[] NAMES = {"Sources", "Home and lists", "Playback", "Profile and code", "Look and opening", "Updates"};
+    private static final int[] ICONS = {R.drawable.source, R.drawable.home, R.drawable.play, R.drawable.profile, R.drawable.look, R.drawable.update};
+
+    /** One section, or the tiles of all of them for -1. */
+    private void show(int to, boolean move) {
+        int from = section >= 0 ? section : tile;
+        section = to;
+        list = null;
+        root.removeAllViews();
+        View page = to < 0 ? tiles() : rows();
+        root.addView(page, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        if (to < 0) { tile = from; root.findViewById(ID + from).requestFocus(); } else draw();
+        if (!move) return;
+        page.setAlpha(0); page.setTranslationX(Ui.dp(this, to < 0 ? -28 : 28));
+        page.animate().alpha(1).translationX(0).setDuration(200).setInterpolator(new android.view.animation.DecelerateInterpolator(2)).start();
+    }
+    private LinearLayout me() {
         LinearLayout me = Ui.box(this, LinearLayout.HORIZONTAL);
         me.setGravity(Gravity.CENTER_VERTICAL);
-        me.setPadding(0, Ui.dp(this, 22), 0, 0);
         me.addView(Ui.face(this, who, 34, 17), Ui.lp(Ui.dp(this, 34), Ui.dp(this, 34), 0));
         TextView name = Ui.strong(this, who.name, 18);
         name.setPadding(Ui.dp(this, 14), 0, 0, 0);
         me.addView(name);
-        left.addView(me);
+        return me;
+    }
+    private View tiles() {
+        LinearLayout page = Ui.box(this, LinearLayout.VERTICAL);
+        int side = Ui.dp(this, 56), gap = Ui.dp(this, 14);
+        page.setPadding(side, Ui.dp(this, 48), side - gap, 0);
+        page.setClipChildren(false); page.setClipToPadding(false);
+        LinearLayout head = Ui.box(this, LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(0, 0, gap, Ui.dp(this, 28));
+        head.addView(Ui.display(this, "Settings", 40), Ui.lp(0, Ui.WRAP, 1));
+        head.addView(me());
+        ImageView badge = Ui.badge(this);
+        if (badge != null) { LinearLayout.LayoutParams bp = Ui.lp(Ui.dp(this, 52), Ui.dp(this, 52), 0); bp.leftMargin = Ui.dp(this, 20); head.addView(badge, bp); }
+        page.addView(head, Ui.lp(Ui.FILL, Ui.dp(this, 88), 0));
+        for (int y = 0; y < 2; y++) {
+            LinearLayout line = Ui.box(this, LinearLayout.HORIZONTAL);
+            line.setClipChildren(false); line.setClipToPadding(false);
+            for (int x = 0; x < 3; x++) {
+                LinearLayout.LayoutParams p = Ui.lp(0, Ui.FILL, 1);
+                p.rightMargin = gap;
+                line.addView(tile(y * 3 + x), p);
+            }
+            LinearLayout.LayoutParams lp = Ui.lp(Ui.FILL, Ui.dp(this, 158), 0);
+            lp.bottomMargin = gap;
+            page.addView(line, lp);
+        }
+        return page;
+    }
+    private View tile(int n) {
+        LinearLayout t = Ui.box(this, LinearLayout.VERTICAL);
+        t.setId(ID + n);
+        t.setFocusable(true); t.setClickable(true);
+        t.setDefaultFocusHighlightEnabled(false);
+        t.setBackground(Ui.card(this, Ui.card(), Ui.lit()));
+        int p = Ui.dp(this, 20);
+        t.setPadding(p, p, p, p);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(ICONS[n]);
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        LinearLayout.LayoutParams ip = Ui.lp(Ui.dp(this, 34), Ui.dp(this, 34), 0);
+        ip.leftMargin = -Ui.dp(this, 5); // the drawings have a margin of their own
+        t.addView(icon, ip);
+        t.addView(new Space(this), Ui.lp(0, 0, 1));
+        t.addView(Ui.strong(this, NAMES[n], 19));
+        TextView now = Ui.text(this, about(n), 14, Ui.DIM);
+        now.setPadding(0, Ui.dp(this, 2), 0, 0);
+        Ui.oneLine(now);
+        t.addView(now);
+        Ui.grow(t, 1.05f);
+        t.setOnClickListener(v -> show(n, true));
+        return t;
+    }
+    /** What a section is set to, in a few words. */
+    private String about(int n) {
+        SharedPreferences prefs = App.prefs(this);
+        switch (n) {
+            case SOURCES: {
+                List<String> mine = new ArrayList<>();
+                for (Source s : App.sources(this)) if (who.sources.contains(s.id)) mine.add(s.name);
+                return mine.isEmpty() ? "None yet" : mine.size() == 1 ? mine.get(0) : mine.size() + " sources" + (who.merge ? ", merged" : "");
+            }
+            case LISTS: return "Starts with " + startName();
+            case PLAYBACK: return who.next ? "Next episode plays by itself" : "Stops after each episode";
+            case PROFILE: return who.hasCode() ? "Code is on" : "No code";
+            case LOOK: return Ui.theme.name + " theme";
+            default: return "Version " + Updater.version(this);
+        }
+    }
+    private List<String> starts() {
+        List<String> l = new ArrayList<>(Arrays.asList(BrowseActivity.HOME, Item.LIVE, BrowseActivity.FAVS));
+        if (who.movies) l.add(Item.MOVIES);
+        if (who.series) l.add(Item.SERIES);
+        return l;
+    }
+    private String startName() { return BrowseActivity.label(starts().contains(who.start) ? who.start : BrowseActivity.HOME); }
+
+    private View rows() {
+        LinearLayout page = Ui.box(this, LinearLayout.HORIZONTAL);
+        LinearLayout left = Ui.box(this, LinearLayout.VERTICAL);
+        left.setPadding(Ui.dp(this, 56), Ui.dp(this, 56), Ui.dp(this, 24), 0);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(ICONS[section]);
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        LinearLayout.LayoutParams ip = Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44), 0);
+        ip.leftMargin = -Ui.dp(this, 6);
+        left.addView(icon, ip);
+        TextView title = Ui.display(this, NAMES[section], 34);
+        title.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 22));
+        left.addView(title);
+        left.addView(me());
         ImageView badge = Ui.badge(this);
         if (badge != null) {
-            LinearLayout.LayoutParams bp = Ui.lp(Ui.dp(this, 190), Ui.dp(this, 190), 0);
-            bp.topMargin = Ui.dp(this, 56);
+            LinearLayout.LayoutParams bp = Ui.lp(Ui.dp(this, 150), Ui.dp(this, 150), 0);
+            bp.topMargin = Ui.dp(this, 48);
             left.addView(badge, bp);
         }
         page.addView(left, Ui.lp(Ui.dp(this, 330), Ui.FILL, 0));
@@ -48,23 +167,16 @@ public final class SettingsActivity extends Activity {
         scroll.addView(list = Ui.box(this, LinearLayout.VERTICAL));
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setVerticalFadingEdgeEnabled(true); scroll.setFadingEdgeLength(Ui.dp(this, 60));
-        list.setPadding(0, Ui.dp(this, 40), Ui.dp(this, 56), Ui.dp(this, 60));
+        list.setPadding(0, Ui.dp(this, 52), Ui.dp(this, 56), Ui.dp(this, 60));
         page.addView(scroll, Ui.lp(0, Ui.FILL, 1));
-        setContentView(page);
+        return page;
     }
-    @Override protected void onResume() { super.onResume(); if (who != null) draw(); }
-    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); if (list != null) b.putInt("row", at()); }
+
     private int at() {
         for (int i = 0; i < list.getChildCount(); i++) if (list.getChildAt(i).hasFocus()) return i;
         return start;
     }
 
-    private void head(String s) {
-        TextView t = Ui.strong(this, s, 14);
-        t.setTextColor(Ui.alpha(Ui.TEXT, 0x80));
-        t.setPadding(Ui.dp(this, 18), Ui.dp(this, list.getChildCount() == 0 ? 6 : 28), 0, Ui.dp(this, 6));
-        list.addView(t);
-    }
     private void row(String label, String value, Runnable click) {
         LinearLayout r = Ui.box(this, LinearLayout.HORIZONTAL);
         r.setFocusable(true); r.setClickable(true);
@@ -83,86 +195,90 @@ public final class SettingsActivity extends Activity {
     private void keep() { App.save(this, who); App.changed = true; draw(); }
 
     private void draw() {
+        if (list == null) return;
         int at = at();
         start = 0;
         list.removeAllViews();
         SharedPreferences prefs = App.prefs(this);
 
-        head("Sources");
-        for (Source s : App.sources(this)) if (who.sources.contains(s.id)) row(s.name, "Hide, rename or remove", () -> source(s));
-        row("Add a source", "", () -> startActivity(new Intent(this, SourceActivity.class)));
-        toggle("Merge sources into one list", who.merge, on -> who.merge = on);
-
-        row("Put categories back in the source's order", "", () -> new Sheet(this).setMessage("Remove all pins and your own order of categories?")
-                .setPositiveButton("Remove", (d, w) -> { App.clearOrder(this, who); App.changed = true; Updater.say(this, "Done."); }).setNegativeButton("Keep", null).open());
-
-        head("Watching");
-        toggle("Recently watched", who.recent, on -> who.recent = on);
-        row("Clear recently watched", "", () -> new Sheet(this).setMessage("Clear the recently watched list of " + who.name + "?")
-                .setPositiveButton("Clear", (d, w) -> { App.clearRecent(this, who); App.changed = true; Updater.say(this, "Cleared."); }).setNegativeButton("Keep", null).open());
-        toggle("Show Movies", who.movies, on -> { who.movies = on; if (!on && who.start.equals(Item.MOVIES)) who.start = BrowseActivity.HOME; });
-        toggle("Show Series", who.series, on -> { who.series = on; if (!on && who.start.equals(Item.SERIES)) who.start = BrowseActivity.HOME; });
-        List<String> starts = new ArrayList<>(Arrays.asList(BrowseActivity.HOME, Item.LIVE, BrowseActivity.FAVS)), names = new ArrayList<>(Arrays.asList("Home", "Live TV", "My List"));
-        if (who.movies) { starts.add(Item.MOVIES); names.add("Movies"); }
-        if (who.series) { starts.add(Item.SERIES); names.add("Series"); }
-        int now = Math.max(0, starts.indexOf(who.start));
-        row("Start with", names.get(now), () -> { who.start = starts.get((now + 1) % starts.size()); keep(); });
-        toggle("Sort lists A to Z", who.sort, on -> who.sort = on);
-        toggle("Play the next episode automatically", who.next, on -> who.next = on);
-        toggle("Catch up to live by playing slightly faster", who.catchUp, on -> who.catchUp = on);
-
-        head("Profile and code");
-        row("Name", who.name, () -> Ui.ask(this, "Name of this profile", who.name, n -> { who.name = n; keep(); }));
-        row("Code", who.hasCode() ? "Change" : "None", () -> Pin.choose(this, code -> {
-            boolean first = !who.hasCode();
-            who.setCode(code);
-            if (first) who.askOpen = true;
-            keep();
-            if (first) new Sheet(this).setMessage("Remember this code. There is no way to look it up: if it is lost, the only fix is clearing Tidecast's data in the Fire TV settings, which removes everything.")
-                    .setPositiveButton("OK", null).open();
-        }));
-        if (who.hasCode()) {
-            toggle("Ask for the code to open this profile", who.askOpen, on -> who.askOpen = on);
-            toggle("Ask for the code to change its settings and sources", who.askSettings, on -> who.askSettings = on);
-            row("Remove the code", "", () -> Pin.guard(this, who, "Enter the current code", () -> { who.setCode(null); keep(); }));
+        if (section == SOURCES) {
+            for (Source s : App.sources(this)) if (who.sources.contains(s.id)) row(s.name, "Hide, rename or remove", () -> source(s));
+            row("Add a source", "", () -> startActivity(new Intent(this, SourceActivity.class)));
+            toggle("Merge sources into one list", who.merge, on -> who.merge = on);
+            row("Put categories back in the source's order", "", () -> new Sheet(this).setMessage("Remove all pins and your own order of categories?")
+                    .setPositiveButton("Remove", (d, w) -> { App.clearOrder(this, who); App.changed = true; Updater.say(this, "Done."); }).setNegativeButton("Keep", null).open());
+            int h = prefs.getInt("refreshHours", 6);
+            row("Refresh lists", h == 0 ? "Only when asked" : "Every " + h + " hours", () -> {
+                int i = 0;
+                while (i < HOURS.length - 1 && HOURS[i] != h) i++;
+                prefs.edit().putInt("refreshHours", HOURS[(i + 1) % HOURS.length]).apply();
+                draw();
+            });
         }
-        if (android.os.Build.MANUFACTURER.equalsIgnoreCase("Amazon")) row("Lock all of Tidecast with the Fire TV PIN", "", () ->
-                new Sheet(this).setMessage("Fire TV can ask for its own PIN before any app opens. In the Fire TV settings, choose Preferences, then Parental Controls, and turn on PIN protection for app launches.\n\nIt covers every app. Tidecast cannot use that PIN for its own profiles, so those have a Tidecast code.")
-                        .setPositiveButton("Open Fire TV settings", (d, w) -> { try { startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); } catch (ActivityNotFoundException e) { Updater.say(this, "Open the settings from the Home screen."); } })
-                        .setNegativeButton("Close", null).open());
-        toggle("Open this profile without asking who is watching", who.auto, on -> who.auto = on);
-        row("Delete this profile", "", () -> Pin.guard(this, who, "Code for " + who.name, () -> LoginActivity.delete(this, who, () -> {
-            startActivity(new Intent(this, LoginActivity.class).putExtra(LoginActivity.SWITCH, true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
-            finish();
-        })));
-
-        head("Tidecast on this device");
-        row("Theme", Ui.theme.name, () -> {
-            java.util.List<Ui.Theme> all = Ui.themes(this);
-            String[] themes = new String[all.size()];
-            int current = 0;
-            for (int i = 0; i < themes.length; i++) { themes[i] = all.get(i).name; if (all.get(i) == Ui.theme) current = i; }
-            new Sheet(this).setTitle("Theme").setSingleChoiceItems(themes, current, (d, n) -> {
-                prefs.edit().putString("theme", all.get(n).id).apply();
-                d.dismiss();
-                recreate();
-            }).open();
-        });
-        int h = prefs.getInt("refreshHours", 6);
-        boolean moving = prefs.getBoolean("livePicture", true);
-        row("Show the highlighted channel live behind the menus", moving ? "On" : "Off", () -> { prefs.edit().putBoolean("livePicture", !moving).apply(); draw(); });
-        row("Refresh lists", h == 0 ? "Only when asked" : "Every " + h + " hours", () -> {
-            int i = 0;
-            while (i < HOURS.length - 1 && HOURS[i] != h) i++;
-            prefs.edit().putInt("refreshHours", HOURS[(i + 1) % HOURS.length]).apply();
-            draw();
-        });
-        boolean up = prefs.getBoolean("updateOnOpen", true);
-        row("Check for updates when Tidecast opens", up ? "On" : "Off", () -> { prefs.edit().putBoolean("updateOnOpen", !up).apply(); draw(); });
-        row("Check for updates now", "Version " + Updater.version(this), () -> Updater.check(this, true));
+        if (section == LISTS) {
+            List<String> starts = starts();
+            int now = Math.max(0, starts.indexOf(who.start));
+            row("Start with", startName(), () -> { who.start = starts.get((now + 1) % starts.size()); keep(); });
+            toggle("Show Movies", who.movies, on -> { who.movies = on; if (!on && who.start.equals(Item.MOVIES)) who.start = BrowseActivity.HOME; });
+            toggle("Show Series", who.series, on -> { who.series = on; if (!on && who.start.equals(Item.SERIES)) who.start = BrowseActivity.HOME; });
+            toggle("Sort lists A to Z", who.sort, on -> who.sort = on);
+            toggle("Recently watched", who.recent, on -> who.recent = on);
+            row("Clear recently watched", "", () -> new Sheet(this).setMessage("Clear the recently watched list of " + who.name + "?")
+                    .setPositiveButton("Clear", (d, w) -> { App.clearRecent(this, who); App.changed = true; Updater.say(this, "Cleared."); }).setNegativeButton("Keep", null).open());
+        }
+        if (section == PLAYBACK) {
+            toggle("Play the next episode automatically", who.next, on -> who.next = on);
+            toggle("Catch up to live by playing slightly faster", who.catchUp, on -> who.catchUp = on);
+            boolean moving = prefs.getBoolean("livePicture", true);
+            row("Play the highlighted channel in its card", moving ? "On" : "Off", () -> { prefs.edit().putBoolean("livePicture", !moving).apply(); draw(); });
+        }
+        if (section == PROFILE) {
+            row("Name", who.name, () -> Ui.ask(this, "Name of this profile", who.name, n -> { who.name = n; keep(); }));
+            row("Code", who.hasCode() ? "Change" : "None", () -> Pin.choose(this, code -> {
+                boolean first = !who.hasCode();
+                who.setCode(code);
+                if (first) who.askOpen = true;
+                keep();
+                if (first) new Sheet(this).setMessage("Remember this code. There is no way to look it up: if it is lost, the only fix is clearing Tidecast's data in the Fire TV settings, which removes everything.")
+                        .setPositiveButton("OK", null).open();
+            }));
+            if (who.hasCode()) {
+                toggle("Ask for the code to open this profile", who.askOpen, on -> who.askOpen = on);
+                toggle("Ask for the code to change its settings and sources", who.askSettings, on -> who.askSettings = on);
+                row("Remove the code", "", () -> Pin.guard(this, who, "Enter the current code", () -> { who.setCode(null); keep(); }));
+            }
+            if (android.os.Build.MANUFACTURER.equalsIgnoreCase("Amazon")) row("Lock all of Tidecast with the Fire TV PIN", "", () ->
+                    new Sheet(this).setMessage("Fire TV can ask for its own PIN before any app opens. In the Fire TV settings, choose Preferences, then Parental Controls, and turn on PIN protection for app launches.\n\nIt covers every app. Tidecast cannot use that PIN for its own profiles, so those have a Tidecast code.")
+                            .setPositiveButton("Open Fire TV settings", (d, w) -> { try { startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); } catch (ActivityNotFoundException e) { Updater.say(this, "Open the settings from the Home screen."); } })
+                            .setNegativeButton("Close", null).open());
+            toggle("Open this profile without asking who is watching", who.auto, on -> who.auto = on);
+            row("Delete this profile", "", () -> Pin.guard(this, who, "Code for " + who.name, () -> LoginActivity.delete(this, who, () -> {
+                startActivity(new Intent(this, LoginActivity.class).putExtra(LoginActivity.SWITCH, true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                finish();
+            })));
+        }
+        if (section == LOOK) {
+            row("Theme", Ui.theme.name, () -> {
+                java.util.List<Ui.Theme> all = Ui.themes(this);
+                String[] themes = new String[all.size()];
+                int current = 0;
+                for (int i = 0; i < themes.length; i++) { themes[i] = all.get(i).name; if (all.get(i) == Ui.theme) current = i; }
+                new Sheet(this).setTitle("Theme").setSingleChoiceItems(themes, current, (d, n) -> {
+                    prefs.edit().putString("theme", all.get(n).id).apply();
+                    d.dismiss();
+                    recreate();
+                }).open();
+            });
+            int opening = prefs.getInt("opening", Splash.FULL);
+            row("When Tidecast opens", opening == Splash.FULL ? "Logo and sound" : opening == Splash.SILENT ? "Logo, no sound" : "Straight in", () -> { prefs.edit().putInt("opening", (opening + 1) % 3).apply(); draw(); });
+        }
+        if (section == UPDATES) {
+            boolean up = prefs.getBoolean("updateOnOpen", true);
+            row("Check for updates when Tidecast opens", up ? "On" : "Off", () -> { prefs.edit().putBoolean("updateOnOpen", !up).apply(); draw(); });
+            row("Check for updates now", "Version " + Updater.version(this), () -> Updater.check(this, true));
+        }
 
         View to = list.getChildAt(Math.min(at, list.getChildCount() - 1));
-        if (at == 0 || !to.isFocusable()) to = list.getChildAt(1);
         to.requestFocus();
     }
 
